@@ -11,6 +11,8 @@ interface CatalogItemRow {
   id: number; name: string; mod_name: string | null; item_identifier: string | null;
   category: CatalogCategory; color: string | null; minecraft_version: string | null;
   source_type: CatalogSourceType; source_id: string | null;
+  crafting_uses?: number | null; total_durability?: number | null; durability?: number | null;
+  item_family?: string | null; variant_name?: string | null;
 }
 
 interface MultiblockRow {
@@ -31,6 +33,19 @@ export interface CreateMultiblockInput {
   requirements: Array<{ itemId: number; quantity: number }>;
 }
 
+export interface CreateCatalogItemInput {
+  name: string;
+  itemIdentifier: string | null;
+  category: CatalogCategory;
+  modName: string | null;
+  color: string | null;
+  craftingUses?: number | null;
+  totalDurability?: number | null;
+  durability?: number | null;
+  itemFamily?: string | null;
+  variantName?: string | null;
+}
+
 interface CatalogSourceRow {
   id: number; source_identifier: string; display_name: string; minecraft_version: string | null;
   content_hash: string | null; mod_version: string | null; source_path: string | null; created_at: string;
@@ -47,6 +62,8 @@ export function mapCatalogItem(row: CatalogItemRow): CatalogItemModel {
     id: row.id, name: row.name, modName: row.mod_name, itemIdentifier: row.item_identifier,
     category: row.category, color: row.color, minecraftVersion: row.minecraft_version,
     sourceType: row.source_type, sourceId: row.source_id,
+    craftingUses: row.crafting_uses ?? null, totalDurability: row.total_durability ?? null, durability: row.durability ?? null,
+    itemFamily: row.item_family ?? null, variantName: row.variant_name ?? null,
   };
 }
 
@@ -61,9 +78,10 @@ export function mapMultiblock(row: MultiblockRow): MultiblockModel {
 export async function listCompatibleCatalog(project: ProjectModel): Promise<CatalogItemModel[]> {
   const database = await getDatabase();
   const rows = await database.select<CatalogItemRow[]>(
-    `SELECT id, name, mod_name, item_identifier, category, color, minecraft_version, source_type, source_id
+    `SELECT id, name, mod_name, item_identifier, category, color, minecraft_version, source_type, source_id,
+            crafting_uses, total_durability, durability, item_family, variant_name
      FROM item_catalog item
-     WHERE category IN ('block', 'cable', 'pipe', 'tool') AND (
+     WHERE category IS NOT NULL AND (
        (source_type = 'vanilla' AND $1 = 1 AND (minecraft_version IS NULL OR minecraft_version = $2)) OR
        (source_type = 'mod' AND EXISTS (
          SELECT 1 FROM catalog_sources source
@@ -76,6 +94,37 @@ export async function listCompatibleCatalog(project: ProjectModel): Promise<Cata
   return rows.map(mapCatalogItem);
 }
 
+export async function createCatalogItem(input: CreateCatalogItemInput): Promise<number> {
+  const database = await getDatabase();
+  const result = await database.execute(
+    `INSERT INTO item_catalog (name, mod_name, item_identifier, category, color, source_type, crafting_uses, total_durability, durability, item_family, variant_name)
+     VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7, $8, $9, $10)`,
+    [input.name.trim(), input.modName?.trim() || null, input.itemIdentifier?.trim() || null, input.category, input.color,
+      input.craftingUses ?? null, input.totalDurability ?? null, input.durability ?? null,
+      input.itemFamily?.trim() || null, input.variantName?.trim() || null],
+  );
+  return Number(result.lastInsertId);
+}
+
+export async function updateCatalogItem(id: number, input: CreateCatalogItemInput): Promise<void> {
+  const database = await getDatabase();
+  await database.execute(
+    `UPDATE item_catalog
+     SET name = $1, mod_name = $2, item_identifier = $3, category = $4, color = $5,
+         crafting_uses = $6, total_durability = $7, durability = $8, item_family = $9, variant_name = $10,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $11 AND source_type = 'manual'`,
+    [input.name.trim(), input.modName?.trim() || null, input.itemIdentifier?.trim() || null, input.category, input.color,
+      input.craftingUses ?? null, input.totalDurability ?? null, input.durability ?? null,
+      input.itemFamily?.trim() || null, input.variantName?.trim() || null, id],
+  );
+}
+
+export async function deleteCatalogItem(id: number): Promise<void> {
+  const database = await getDatabase();
+  await database.execute("DELETE FROM item_catalog WHERE id = $1 AND source_type = 'manual'", [id]);
+}
+
 export async function listMultiblocks(): Promise<MultiblockModel[]> {
   const database = await getDatabase();
   const [rows, requirements] = await Promise.all([database.select<MultiblockRow[]>(
@@ -84,7 +133,8 @@ export async function listMultiblocks(): Promise<MultiblockModel[]> {
   ), database.select<MultiblockRequirementRow[]>(
     `SELECT requirement.id AS requirement_id, requirement.multiblock_id, requirement.quantity, requirement.role, requirement.notes,
        item.id, item.name, item.mod_name, item.item_identifier, item.category, item.color,
-       item.minecraft_version, item.source_type, item.source_id
+       item.minecraft_version, item.source_type, item.source_id, item.crafting_uses, item.total_durability, item.durability,
+       item.item_family, item.variant_name
      FROM multiblock_requirements requirement
      JOIN item_catalog item ON item.id = requirement.item_id
      ORDER BY item.name COLLATE NOCASE`,

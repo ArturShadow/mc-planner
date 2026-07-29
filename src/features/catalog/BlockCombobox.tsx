@@ -1,21 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CatalogItemModel } from "../../models/catalog.model";
+import type { CatalogCategory, CatalogItemModel } from "../../models/catalog.model";
+import { catalogDisplayName, familyDisplayName } from "../../utils/catalog-display";
 
 const PAGE_SIZE = 40;
 
 interface BlockComboboxProps {
+  id?: string;
+  label?: string;
   items: CatalogItemModel[];
   value: number;
-  excludedIds: Set<number>;
+  excludedIds?: Set<number>;
   disabled?: boolean;
   onChange: (itemId: number) => void;
+  onCreate?: (category: CatalogCategory, name: string) => Promise<CatalogItemModel>;
+  createOptions?: Array<{ category: CatalogCategory; label: string }>;
 }
 
-export function BlockCombobox({ items, value, excludedIds, disabled, onChange }: BlockComboboxProps) {
+export function BlockCombobox({ id = "block-combobox", label = "Block", items, value, excludedIds = new Set<number>(), disabled, onChange, onCreate, createOptions = [{ category: "item", label: "item" }, { category: "tool", label: "tool" }] }: BlockComboboxProps) {
   const selected = items.find((item) => item.id === value);
   const [query, setQuery] = useState(selected ? labelFor(selected) : "");
   const [isOpen, setIsOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [isCreating, setIsCreating] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { if (!isOpen) setQuery(selected ? labelFor(selected) : ""); }, [selected?.id, isOpen]);
@@ -28,7 +34,7 @@ export function BlockCombobox({ items, value, excludedIds, disabled, onChange }:
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return items.filter((item) => item.id === value || !excludedIds.has(item.id)).filter((item) =>
-      !normalized || `${item.name} ${item.modName || ""} ${item.itemIdentifier || ""}`.toLocaleLowerCase().includes(normalized),
+      !normalized || `${item.name} ${item.modName || ""} ${item.itemIdentifier || ""} ${item.itemFamily || ""} ${item.variantName || ""}`.toLocaleLowerCase().includes(normalized),
     ).sort((left, right) => groupFor(left).localeCompare(groupFor(right)) || left.name.localeCompare(right.name));
   }, [items, excludedIds, query, value]);
   const visible = filtered.slice(0, visibleCount);
@@ -43,16 +49,25 @@ export function BlockCombobox({ items, value, excludedIds, disabled, onChange }:
 
   function open(): void { if (!disabled) { setIsOpen(true); setVisibleCount(PAGE_SIZE); } }
   function choose(item: CatalogItemModel): void { onChange(item.id); setQuery(labelFor(item)); setIsOpen(false); }
+  async function create(category: CatalogCategory): Promise<void> {
+    const name = query.trim();
+    if (!onCreate || !name || isCreating) return;
+    setIsCreating(true);
+    try { choose(await onCreate(category, name)); } finally { setIsCreating(false); }
+  }
 
   return <div className="block-combobox" ref={rootRef}>
-    <input className="field__input block-combobox__input" role="combobox" aria-label="Block" aria-expanded={isOpen} aria-controls="block-combobox-options" aria-autocomplete="list" placeholder="Search blocks…" value={query} disabled={disabled} onFocus={open} onClick={open} onChange={(event) => { setQuery(event.target.value); setIsOpen(true); setVisibleCount(PAGE_SIZE); if (value) onChange(0); }} onKeyDown={(event) => { if (event.key === "Escape") setIsOpen(false); if (event.key === "ArrowDown") { event.preventDefault(); open(); } }} />
-    {isOpen && <div id="block-combobox-options" className="block-combobox__options" role="listbox" onScroll={(event) => { const target = event.currentTarget; if (target.scrollTop + target.clientHeight >= target.scrollHeight - 32) setVisibleCount((current) => Math.min(current + PAGE_SIZE, filtered.length)); }}>
-      {groups.map(([group, groupItems]) => <section className="block-combobox__group" aria-label={group} key={group}><div className="block-combobox__group-label">{group}<span>{groupItems.length}</span></div>{groupItems.map((item) => <button className="block-combobox__option" type="button" role="option" aria-selected={item.id === value} key={item.id} onClick={() => choose(item)}><strong>{item.name}</strong><span>{item.itemIdentifier || "No identifier"}</span></button>)}</section>)}
+    <input id={id} className="field__input block-combobox__input" role="combobox" aria-label={label} aria-expanded={isOpen} aria-controls={`${id}-options`} aria-autocomplete="list" placeholder="Search items…" value={query} disabled={disabled} onFocus={open} onClick={open} onChange={(event) => { setQuery(event.target.value); setIsOpen(true); setVisibleCount(PAGE_SIZE); if (value) onChange(0); }} onKeyDown={(event) => { if (event.key === "Escape") setIsOpen(false); if (event.key === "ArrowDown") { event.preventDefault(); open(); } }} />
+    {isOpen && <div id={`${id}-options`} className="block-combobox__options" role="listbox" onScroll={(event) => { const target = event.currentTarget; if (target.scrollTop + target.clientHeight >= target.scrollHeight - 32) setVisibleCount((current) => Math.min(current + PAGE_SIZE, filtered.length)); }}>
+      {groups.map(([group, groupItems]) => <section className="block-combobox__group" aria-label={group} key={group}><div className="block-combobox__group-label">{group}<span>{groupItems.length}</span></div>{groupItems.map((item) => <button className="block-combobox__option" type="button" role="option" aria-selected={item.id === value} key={item.id} onClick={() => choose(item)}><strong>{catalogDisplayName(item)}</strong><span>{item.itemIdentifier || "No identifier"}</span></button>)}</section>)}
       {!visible.length && <p className="block-combobox__empty">No matching blocks</p>}
       {visibleCount < filtered.length && <p className="block-combobox__more">Scroll to load more · {filtered.length - visibleCount} remaining</p>}
+      {onCreate && query.trim() && !items.some((item) => item.name.toLocaleLowerCase() === query.trim().toLocaleLowerCase()) && <div className="block-combobox__create">
+        <small>Create “{query.trim()}”</small><div>{createOptions.map((option) => <button type="button" disabled={isCreating} key={option.category} onClick={() => void create(option.category)}>Add as {option.label}</button>)}</div>
+      </div>}
     </div>}
   </div>;
 }
 
-function labelFor(item: CatalogItemModel): string { return `${item.name}${item.modName ? ` — ${item.modName}` : ""}`; }
-function groupFor(item: CatalogItemModel): string { return item.modName || (item.sourceType === "vanilla" ? "Minecraft" : "Manual blocks"); }
+function labelFor(item: CatalogItemModel): string { return `${catalogDisplayName(item)}${item.modName ? ` — ${item.modName}` : ""}`; }
+function groupFor(item: CatalogItemModel): string { return item.itemFamily ? `Family · ${familyDisplayName(item.itemFamily)}` : item.modName || (item.sourceType === "vanilla" ? "Minecraft" : "Manual blocks"); }

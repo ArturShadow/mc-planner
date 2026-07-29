@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { createProject, listProjects } from "./features/projects/projects.repository";
+import { createProject, listProjects, updateProject } from "./features/projects/projects.repository";
 import type { ProjectModel } from "./models/project.model";
 
 // Una prueba web no puede abrir el plugin nativo de SQLite. `vi.mock` reemplaza
@@ -10,10 +10,12 @@ import type { ProjectModel } from "./models/project.model";
 vi.mock("./features/projects/projects.repository", () => ({
   listProjects: vi.fn(),
   createProject: vi.fn(),
+  updateProject: vi.fn(),
 }));
 
 const mockedListProjects = vi.mocked(listProjects);
 const mockedCreateProject = vi.mocked(createProject);
+const mockedUpdateProject = vi.mocked(updateProject);
 
 const savedProject: ProjectModel = {
   id: 1,
@@ -75,7 +77,20 @@ describe("App project flow", () => {
     // Assert del resultado visible y de la frontera con SQLite: verificamos qué
     // ve el usuario y qué dato se envió al repositorio.
     expect(await screen.findByRole("heading", { name: "Base" })).toBeInTheDocument();
-    expect(screen.getByText(savedProject.name)).toBeInTheDocument();
+    expect(screen.getByText("Technical Survival")).toBeInTheDocument();
     expect(mockedCreateProject).toHaveBeenCalledWith({ name: savedProject.name, survivalType: "vanilla", minecraftVersion: "", includeVanilla: true });
+  });
+
+  it("shows and edits the project type from the project list", async () => {
+    const user = userEvent.setup();
+    mockedListProjects.mockResolvedValue([savedProject]);
+    mockedUpdateProject.mockResolvedValue({ ...savedProject, survivalType: "modpack" });
+    render(<App />);
+    expect(await screen.findByText("Vanilla")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit Technical Survival" }));
+    await user.selectOptions(screen.getByLabelText("Survival type"), "modpack");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(mockedUpdateProject).toHaveBeenCalledWith(savedProject.id, expect.objectContaining({ survivalType: "modpack" }));
+    expect(await screen.findByText("Modpack")).toBeInTheDocument();
   });
 });

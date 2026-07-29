@@ -52,6 +52,8 @@ export interface CreateProjectInput {
   includeVanilla: boolean;
 }
 
+export type UpdateProjectInput = CreateProjectInput;
+
 export async function createProject(input: CreateProjectInput): Promise<ProjectModel> {
   const database = await getDatabase();
   const includeVanilla = input.survivalType === "modpack" ? input.includeVanilla : true;
@@ -60,6 +62,26 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     [input.name.trim(), input.survivalType, input.minecraftVersion.trim(), includeVanilla ? 1 : 0],
   );
   if (result.lastInsertId === undefined) throw new Error("SQLite did not return the created project id.");
+  if (includeVanilla) {
+    await database.execute(
+      `INSERT OR IGNORE INTO recipes (project_id, output_item_id, output_quantity, source_type, source_key)
+       SELECT $1, output.id, template.output_quantity, 'vanilla', 'vanilla:' || template.output_identifier
+       FROM vanilla_recipe_templates template
+       JOIN item_catalog output ON output.item_identifier = template.output_identifier`,
+      [result.lastInsertId],
+    );
+    await database.execute(
+      `INSERT OR IGNORE INTO recipe_ingredients (recipe_id, item_id, quantity)
+       SELECT recipe.id, ingredient.id, template_ingredient.quantity
+       FROM recipes recipe
+       JOIN item_catalog output ON output.id = recipe.output_item_id
+       JOIN vanilla_recipe_templates template ON template.output_identifier = output.item_identifier
+       JOIN vanilla_recipe_template_ingredients template_ingredient ON template_ingredient.template_id = template.id
+       JOIN item_catalog ingredient ON ingredient.item_identifier = template_ingredient.item_identifier
+       WHERE recipe.project_id = $1 AND recipe.source_type = 'vanilla'`,
+      [result.lastInsertId],
+    );
+  }
 
   const rows = await database.select<ProjectRow[]>(
     "SELECT id, name, base_width_chunks, base_height_chunks, survival_type, minecraft_version, include_vanilla, created_at, updated_at FROM projects WHERE id = $1",
@@ -82,6 +104,43 @@ export async function updateProjectCatalogSettings(
       updated_at = CURRENT_TIMESTAMP WHERE id = $4`,
     [survivalType, minecraftVersion.trim(), effectiveIncludeVanilla ? 1 : 0, projectId],
   );
+  if (effectiveIncludeVanilla) {
+    await database.execute(
+      `INSERT OR IGNORE INTO recipes (project_id, output_item_id, output_quantity, source_type, source_key)
+       SELECT $1, output.id, template.output_quantity, 'vanilla', 'vanilla:' || template.output_identifier
+       FROM vanilla_recipe_templates template
+       JOIN item_catalog output ON output.item_identifier = template.output_identifier`,
+      [projectId],
+    );
+    await database.execute(
+      `INSERT OR IGNORE INTO recipe_ingredients (recipe_id, item_id, quantity)
+       SELECT recipe.id, ingredient.id, template_ingredient.quantity
+       FROM recipes recipe
+       JOIN item_catalog output ON output.id = recipe.output_item_id
+       JOIN vanilla_recipe_templates template ON template.output_identifier = output.item_identifier
+       JOIN vanilla_recipe_template_ingredients template_ingredient ON template_ingredient.template_id = template.id
+       JOIN item_catalog ingredient ON ingredient.item_identifier = template_ingredient.item_identifier
+       WHERE recipe.project_id = $1 AND recipe.source_type = 'vanilla'`,
+      [projectId],
+    );
+  } else {
+    await database.execute("DELETE FROM recipes WHERE project_id = $1 AND source_type = 'vanilla'", [projectId]);
+  }
+}
+
+export async function updateProject(projectId: number, input: UpdateProjectInput): Promise<ProjectModel> {
+  const database = await getDatabase();
+  await database.execute(
+    "UPDATE projects SET name = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+    [input.name.trim(), projectId],
+  );
+  await updateProjectCatalogSettings(projectId, input.survivalType, input.minecraftVersion, input.includeVanilla);
+  const rows = await database.select<ProjectRow[]>(
+    "SELECT id, name, base_width_chunks, base_height_chunks, survival_type, minecraft_version, include_vanilla, created_at, updated_at FROM projects WHERE id = $1",
+    [projectId],
+  );
+  if (!rows[0]) throw new Error("The updated project could not be loaded.");
+  return mapProject(rows[0]);
 }
 
 export async function resizeProjectBase(projectId: number, widthChunks: number, heightChunks: number): Promise<void> {

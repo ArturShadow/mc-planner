@@ -9,6 +9,8 @@ import { listCompatibleCatalog, listMultiblocks } from "../catalog/catalog.repos
 import { createPlacement, deletePlacement, listProcessPlacements } from "./process-placements.repository";
 import { createProcess, deleteProcess, listProcesses, updateProcess } from "./processes.repository";
 import { ProcessToolPalette } from "./ProcessToolPalette";
+import { contrastColor } from "../../utils/contrast-color";
+import { catalogDisplayName, titleCaseDisplayName } from "../../utils/catalog-display";
 
 interface ProcessViewProps {
   project: ProjectModel;
@@ -103,7 +105,7 @@ export function ProcessView({ project, navigationRequest }: ProcessViewProps) {
   }
 
   async function removeProcess(process: ProcessModel): Promise<void> {
-    if (!window.confirm(`Delete ${process.name} and its complete design?`)) return;
+    if (!window.confirm(`Delete ${titleCaseDisplayName(process.name)} and its complete design?`)) return;
     setIsSaving(true); setError(null);
     try {
       await deleteProcess(process.id);
@@ -156,23 +158,23 @@ export function ProcessView({ project, navigationRequest }: ProcessViewProps) {
     {activeProcess ? <div className="process-view__editor">
           <div className="process-view__editor-nav">
             <button className="button button--secondary" type="button" onClick={() => setActiveProcessId(null)}>← All processes</button>
-            <label className="field"><span className="field__label">Current process</span><select aria-label="Current process" className="field__input" value={activeProcess.id} onChange={(event) => setActiveProcessId(Number(event.target.value))}>{processes.map((process) => <option key={process.id} value={process.id}>{process.name}</option>)}</select></label>
+            <label className="field"><span className="field__label">Current process</span><select aria-label="Current process" className="field__input" value={activeProcess.id} onChange={(event) => setActiveProcessId(Number(event.target.value))}>{processes.map((process) => <option key={process.id} value={process.id}>{titleCaseDisplayName(process.name)}</option>)}</select></label>
             <button className="button button--secondary" type="button" onClick={() => openEditForm(activeProcess)}>Edit</button>
           </div>
           <div className="process-view__toolbar">
-            <div><strong>{activeProcess.name}</strong><span>{widthBlocks} × {depthBlocks} blocks · {placements.length} placements</span></div>
+            <div><strong>{titleCaseDisplayName(activeProcess.name)}</strong><span>{widthBlocks} × {depthBlocks} blocks · {placements.length} placements</span></div>
             <ProcessToolPalette catalog={catalog} multiblocks={multiblocks} value={selectedValue} onChange={setSelectedValue} />
           </div>
           {!catalog.length && <p className="process-view__catalog-note">The item catalog is empty. Multiblocks and the erase tool remain available; Vanilla data and JAR imports will be added later.</p>}
           {error && <p className="process-view__error" role="alert">{error}</p>}
           <div className="process-view__canvas" aria-busy={isSaving}>
-            <div className="process-view__grid" role="grid" aria-label={`${activeProcess.name} ${widthBlocks} by ${depthBlocks} block grid`} style={{ "--process-grid-width": widthBlocks } as CSSProperties}>
+            <div className="process-view__grid" role="grid" aria-label={`${titleCaseDisplayName(activeProcess.name)} ${widthBlocks} by ${depthBlocks} block grid`} style={{ "--process-grid-width": widthBlocks } as CSSProperties}>
               {Array.from({ length: widthBlocks * depthBlocks }, (_, index) => {
                 const x = index % widthBlocks; const z = Math.floor(index / widthBlocks); const placement = placementAt(placements, x, z);
                 const footprint = selectedFootprint();
                 const preview = hoveredCell && selectedElement && selectedElement.type !== "erase" && x >= hoveredCell.x && x < hoveredCell.x + footprint.width && z >= hoveredCell.z && z < hoveredCell.z + footprint.depth;
                 const invalidPreview = Boolean(preview && (hoveredCell!.x + footprint.width > widthBlocks || hoveredCell!.z + footprint.depth > depthBlocks || placement));
-                const label = placement ? (placement.type === "catalog_item" ? placement.item.name : placement.multiblock.name) : "Empty";
+                const label = placement ? (placement.type === "catalog_item" ? catalogDisplayName(placement.item) : titleCaseDisplayName(placement.multiblock.name)) : "Empty";
                 return <button key={`${x}:${z}`} role="gridcell" type="button" className={`process-view__cell${placement ? " process-view__cell--occupied" : ""}${preview ? " process-view__cell--preview" : ""}${invalidPreview ? " process-view__cell--invalid" : ""}`} aria-label={`Block ${x}, ${z}: ${label}`} title={`${x}, ${z} · ${label}`} onMouseEnter={() => setHoveredCell({ x, z })} onFocus={() => setHoveredCell({ x, z })} onClick={() => void updateCell(x, z)}>{placement ? (placement.type === "catalog_item" ? "■" : placement.multiblock.symbol) : ""}</button>;
               })}
             </div>
@@ -180,8 +182,8 @@ export function ProcessView({ project, navigationRequest }: ProcessViewProps) {
       </div> : <div className="process-gallery">
         <div className="process-gallery__header"><div><p className="planner__eyebrow">Process library</p><h2>Your processes</h2><span>{processes.length} total</span></div><button className="button button--primary" type="button" onClick={openCreateForm}>New process</button></div>
         {error && <p className="process-view__error" role="alert">{error}</p>}
-        {processes.length ? <div className="process-gallery__grid">{processes.map((process) => <article className="process-card" key={process.id} style={{ "--process-color": process.color } as CSSProperties}>
-          <button className="process-card__open" type="button" onClick={() => setActiveProcessId(process.id)}><span className="process-card__icon">{process.letter}</span><span className="process-card__body"><strong>{process.name}</strong><small>{process.widthChunks} × {process.heightChunks} chunks · {process.widthChunks * 16} × {process.heightChunks * 16} blocks</small></span><span aria-hidden="true">→</span></button>
+        {processes.length ? <div className="process-gallery__grid">{processes.map((process) => <article className="process-card" key={process.id} style={{ "--process-color": process.color, "--process-text-color": contrastColor(process.color) } as CSSProperties}>
+          <button className="process-card__open" type="button" onClick={() => setActiveProcessId(process.id)}><span className="process-card__icon">{process.letter}</span><span className="process-card__body"><strong>{titleCaseDisplayName(process.name)}</strong><small>{process.widthChunks} × {process.heightChunks} chunks · {process.widthChunks * 16} × {process.heightChunks * 16} blocks</small></span><span aria-hidden="true">→</span></button>
           <div className="process-card__actions"><button type="button" onClick={() => openEditForm(process)}>Edit</button><button type="button" onClick={() => void removeProcess(process)}>Delete</button></div>
         </article>)}</div> : <div className="process-view__empty"><span aria-hidden="true">⇄</span><h2>No processes yet</h2><p>Create a process to start designing a production area.</p><button className="button button--primary" type="button" onClick={openCreateForm}>Create process</button></div>}
       </div>}

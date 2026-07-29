@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CatalogCategory, CatalogItemModel } from "../../models/catalog.model";
 import type { MultiblockModel } from "../../models/multiblock.model";
+import { catalogDisplayName, titleCaseDisplayName } from "../../utils/catalog-display";
 
 const PAGE_SIZE = 40;
-const categoryLabels: Record<CatalogCategory, string> = { block: "Blocks", cable: "Cables", pipe: "Pipes", tool: "Tools" };
+const categoryLabels: Record<string, string> = { block: "Blocks", functional_block: "Functional blocks", cable: "Cables", pipe: "Pipes", tool: "Tools" };
 type ToolOption = { value: string; name: string; detail: string; category: string; symbol: string };
 
 interface ProcessToolPaletteProps {
@@ -19,8 +20,8 @@ export function ProcessToolPalette({ catalog, multiblocks, value, onChange }: Pr
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const rootRef = useRef<HTMLDivElement>(null);
   const options = useMemo<ToolOption[]>(() => [
-    ...multiblocks.map((item) => ({ value: `multiblock:${item.id}`, name: item.name, detail: `${item.widthBlocks}×${item.depthBlocks} blocks`, category: "Multiblocks", symbol: "⬡" })),
-    ...catalog.map((item) => ({ value: `catalog:${item.id}`, name: item.name, detail: item.modName || item.itemIdentifier || "Minecraft", category: item.category === "block" && item.modName ? `Blocks · ${item.modName}` : categoryLabels[item.category], symbol: symbolFor(item.category) })),
+    ...multiblocks.map((item) => ({ value: `multiblock:${item.id}`, name: titleCaseDisplayName(item.name), detail: `${item.widthBlocks}×${item.depthBlocks} blocks`, category: "Multiblocks", symbol: "⬡" })),
+    ...catalog.map((item) => ({ value: `catalog:${item.id}`, name: catalogDisplayName(item), detail: item.modName || item.itemIdentifier || "Minecraft", category: item.category === "block" && item.modName ? `Blocks · ${item.modName}` : categoryLabels[item.category] || formatCategory(item.category), symbol: symbolFor(item.category) })),
   ].sort((left, right) => left.category.localeCompare(right.category) || left.name.localeCompare(right.name)), [catalog, multiblocks]);
   const selected = options.find((item) => item.value === value);
   const filtered = useMemo(() => { const text = query.trim().toLocaleLowerCase(); return options.filter((item) => !text || `${item.name} ${item.detail} ${item.category}`.toLocaleLowerCase().includes(text)); }, [options, query]);
@@ -45,4 +46,5 @@ export function ProcessToolPalette({ catalog, multiblocks, value, onChange }: Pr
   </div>;
 }
 
-function symbolFor(category: CatalogCategory): string { return { block: "■", cable: "╱", pipe: "│", tool: "◆" }[category]; }
+function symbolFor(category: CatalogCategory): string { return { block: "■", functional_block: "⚙", cable: "╱", pipe: "│", tool: "◆" }[category] || "◆"; }
+function formatCategory(category: string): string { return category.replace(/[_-]+/gu, " ").replace(/\b\w/gu, (letter) => letter.toUpperCase()); }

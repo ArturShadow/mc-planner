@@ -23,6 +23,15 @@ pub fn run() {
         Migration { version: 9, description: "base_assignment_groups", sql: include_str!("../migrations/009_base_assignment_groups.sql"), kind: MigrationKind::Up },
         Migration { version: 10, description: "catalog_imports", sql: include_str!("../migrations/010_catalog_imports.sql"), kind: MigrationKind::Up },
         Migration { version: 11, description: "multiblock_shared_walls", sql: include_str!("../migrations/011_multiblock_shared_walls.sql"), kind: MigrationKind::Up },
+        Migration { version: 12, description: "recipes", sql: include_str!("../migrations/012_recipes.sql"), kind: MigrationKind::Up },
+        Migration { version: 13, description: "recipe_processors", sql: include_str!("../migrations/013_recipe_processors.sql"), kind: MigrationKind::Up },
+        Migration { version: 14, description: "notifications", sql: include_str!("../migrations/014_notifications.sql"), kind: MigrationKind::Up },
+        Migration { version: 15, description: "recipe_additional_outputs", sql: include_str!("../migrations/015_recipe_additional_outputs.sql"), kind: MigrationKind::Up },
+        Migration { version: 16, description: "tool_attributes", sql: include_str!("../migrations/016_tool_attributes.sql"), kind: MigrationKind::Up },
+        Migration { version: 17, description: "item_families", sql: include_str!("../migrations/017_item_families.sql"), kind: MigrationKind::Up },
+        Migration { version: 18, description: "vanilla_workstations", sql: include_str!("../migrations/018_vanilla_workstations.sql"), kind: MigrationKind::Up },
+        Migration { version: 19, description: "instant_recipe_processors", sql: include_str!("../migrations/019_instant_recipe_processors.sql"), kind: MigrationKind::Up },
+        Migration { version: 20, description: "recipe_variants", sql: include_str!("../migrations/020_recipe_variants.sql"), kind: MigrationKind::Up },
     ];
 
     tauri::Builder::default()

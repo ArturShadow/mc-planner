@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { PlannerLayout } from "./features/planner/PlannerLayout";
 import { ProjectsView } from "./features/projects/ProjectsView";
-import { createProject, listProjects } from "./features/projects/projects.repository";
-import type { CreateProjectInput } from "./features/projects/projects.repository";
+import { createProject, listProjects, updateProject } from "./features/projects/projects.repository";
+import type { CreateProjectInput, UpdateProjectInput } from "./features/projects/projects.repository";
 import type { ProjectModel } from "./models/project.model";
 import "./App.css";
 
@@ -40,6 +40,11 @@ function App() {
     openProject(project.id);
   }
 
+  async function editProject(projectId: number, input: UpdateProjectInput): Promise<void> {
+    const project = await updateProject(projectId, input);
+    setProjects((current) => current.map((item) => item.id === projectId ? project : item));
+  }
+
   function closeProject(): void {
     setActiveProjectId(null);
     setView("projects");
@@ -55,7 +60,7 @@ function App() {
   const activeProject = projects.find((project) => project.id === activeProjectId);
 
   return view === "projects" || !activeProject ? (
-    <ProjectsView projects={projects} isLoading={isLoading} error={error} onCreateProject={addProject} onOpenProject={openProject} onRetry={() => void loadProjects()} />
+    <ProjectsView projects={projects} isLoading={isLoading} error={error} onCreateProject={addProject} onUpdateProject={editProject} onOpenProject={openProject} onRetry={() => void loadProjects()} />
   ) : (
     <PlannerLayout project={activeProject} onCloseProject={closeProject} onProjectBaseSizeChange={updateProjectBaseSize} />
   );
