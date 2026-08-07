@@ -5,11 +5,19 @@ import type { ProjectModel } from "../../models/project.model";
 import type { RecipeModel } from "../../models/recipe.model";
 import { representativeSymbol } from "../../utils/representative-symbol";
 import { contrastColor } from "../../utils/contrast-color";
-import { catalogDisplayName, familyDisplayName, normalizeFamilyInput, normalizeFamilyName, titleCaseDisplayName } from "../../utils/catalog-display";
+import { catalogDisplayName, familyDisplayName, normalizeFamilyName, titleCaseDisplayName } from "../../utils/catalog-display";
 import { BlockCombobox } from "./BlockCombobox";
-import { createCatalogItem, createMultiblock, deleteCatalogItem, deleteMultiblock, listCompatibleCatalog, listMultiblocks, updateCatalogItem, updateMultiblock } from "./catalog.repository";
+import { createCatalogItem, createMultiblock, deleteCatalogItem, deleteMultiblock, listCatalogNamespaces, listCompatibleCatalog, listMultiblocks, updateCatalogItem, updateMultiblock, updateToolMaterialAttributes } from "./catalog.repository";
+import type { CatalogNamespaceModel } from "./catalog.repository";
+import { NamespaceInput } from "./NamespaceInput";
+import { ModNameInput } from "./ModNameInput";
+import { FamilyInput, catalogFamilies } from "./FamilyInput";
+import { ingotName, ToolMaterialInput } from "./ToolMaterialInput";
 import { useNotifications } from "../notifications/NotificationCenter";
 import { listRecipes } from "../recipes/recipes.repository";
+import { recipeTypeLabel } from "../../utils/recipe-type";
+import { composeItemIdentifier, splitItemIdentifier } from "../../utils/item-identifier";
+import { inferToolNameFields, itemIdFromName, nameFromItemId, normalizeItemIdInput } from "../../utils/catalog-autofill";
 
 interface CatalogViewProps { project: ProjectModel; onOpenRecipe?: (recipeId: number) => void }
 const BUILT_IN_CATEGORIES = ["item", "block", "functional_block", "cable", "pipe", "tool"];
@@ -17,15 +25,20 @@ const BUILT_IN_CATEGORIES = ["item", "block", "functional_block", "cable", "pipe
 export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
   const { notify } = useNotifications();
   const [catalog, setCatalog] = useState<CatalogItemModel[]>([]);
+  const [namespaces, setNamespaces] = useState<CatalogNamespaceModel[]>([]);
   const [multiblocks, setMultiblocks] = useState<MultiblockModel[]>([]);
   const [recipes, setRecipes] = useState<RecipeModel[]>([]);
+  const [itemQuery, setItemQuery] = useState("");
+  const [toolQuery, setToolQuery] = useState("");
+  const [machineQuery, setMachineQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isItemFormOpen, setIsItemFormOpen] = useState(false);
   const [viewingItem, setViewingItem] = useState<CatalogItemModel | null>(null);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
   const [itemName, setItemName] = useState("");
-  const [identifier, setIdentifier] = useState("");
+  const [identifierNamespace, setIdentifierNamespace] = useState("");
+  const [identifierName, setIdentifierName] = useState("");
   const [modName, setModName] = useState("");
   const [category, setCategory] = useState<CatalogCategory>("block");
   const [customCategory, setCustomCategory] = useState("");
@@ -35,6 +48,7 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
   const [durability, setDurability] = useState(1);
   const [itemFamily, setItemFamily] = useState("");
   const [variantName, setVariantName] = useState("");
+  const [variantSize, setVariantSize] = useState("");
   const [isMultiblockFormOpen, setIsMultiblockFormOpen] = useState(false);
   const [viewingMultiblock, setViewingMultiblock] = useState<MultiblockModel | null>(null);
   const [machineKind, setMachineKind] = useState<"functional_block" | "multiblock">("functional_block");
@@ -45,8 +59,8 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
   const [requirements, setRequirements] = useState([{ itemId: 0, quantity: 1 }]);
 
   async function load(): Promise<void> {
-    const [items, structures, loadedRecipes] = await Promise.all([listCompatibleCatalog(project), listMultiblocks(), listRecipes(project.id)]);
-    setCatalog(items); setMultiblocks(structures); setRecipes(loadedRecipes);
+    const [items, structures, loadedRecipes, loadedNamespaces] = await Promise.all([listCompatibleCatalog(project), listMultiblocks(), listRecipes(project.id), listCatalogNamespaces()]);
+    setCatalog(items); setMultiblocks(structures); setRecipes(loadedRecipes); setNamespaces(loadedNamespaces);
   }
   useEffect(() => { void load().catch((cause) => setError(toMessage(cause))); }, [project.id]);
 
@@ -62,6 +76,18 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
     return item;
   }
 
+  async function createToolIngot(name: string): Promise<CatalogItemModel | null> {
+    const savedName = ingotName(name);
+    const material = savedName.replace(/\s+ingot$/iu, "").trim().toLocaleLowerCase().replace(/\s+/gu, "_");
+    try {
+      const id = await createCatalogItem({ name: savedName, category: "item", itemIdentifier: null, modName: null, color: "#d8a887", itemFamily: "ingot", variantName: material });
+      const item: CatalogItemModel = { id, name: savedName, category: "item", itemIdentifier: null, modName: null, color: "#d8a887", minecraftVersion: null, sourceType: "manual", sourceId: null, itemFamily: "ingot", variantName: material };
+      setCatalog((current) => [...current, item]);
+      notify("success", "Ingot created", `${catalogDisplayName(item)} was added to the catalog and selected.`);
+      return item;
+    } catch (cause) { const text = toMessage(cause); setError(text); notify("error", "Could not create ingot", text); return null; }
+  }
+
   async function saveItem(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!itemName.trim()) return;
@@ -70,13 +96,17 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
     const savedName = itemName.trim();
     try {
       const input = {
-        name: itemName, itemIdentifier: identifier || null, modName: modName || null, category: savedCategory, color,
+        name: itemName, itemIdentifier: identifierNamespace.trim() ? composeItemIdentifier(identifierNamespace, identifierName) : null, modName: modName || null, category: savedCategory, color,
         craftingUses: savedCategory === "tool" ? craftingUses : null,
         totalDurability: savedCategory === "tool" ? totalDurability : null,
         durability: savedCategory === "tool" ? durability : null,
-        itemFamily: itemFamily ? normalizeFamilyName(itemFamily) : null, variantName: variantName || null,
+        itemFamily: savedCategory === "cable" ? "cable" : itemFamily ? normalizeFamilyName(itemFamily) : null,
+        variantName: savedCategory === "cable" ? [variantName.trim(), variantSize].filter(Boolean).join(":") || null : variantName || null,
       };
       if (editingItemId === null) await createCatalogItem(input); else await updateCatalogItem(editingItemId, input);
+      if (savedCategory === "tool" && variantName.trim()) {
+        await updateToolMaterialAttributes(variantName, { craftingUses, totalDurability, durability });
+      }
       const action = editingItemId === null ? "created" : "updated";
       closeItemForm(); setIsMultiblockFormOpen(false);
       await load(); setMessage(`Catalog item ${action}.`); setError(null);
@@ -85,10 +115,13 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
   }
 
   function editItem(item: CatalogItemModel): void {
-    setEditingItemId(item.id); setItemName(item.name); setIdentifier(item.itemIdentifier || "");
+    const identifier = splitItemIdentifier(item.itemIdentifier);
+    setEditingItemId(item.id); setItemName(item.name); setIdentifierNamespace(identifier.namespace); setIdentifierName(identifier.name);
     setModName(item.modName || ""); setCategory(item.category); setColor(item.color || "#8fd694");
     setCraftingUses(item.craftingUses ?? 1); setTotalDurability(item.totalDurability || 1); setDurability(item.durability || 1);
-    setItemFamily(item.itemFamily || ""); setVariantName(item.variantName || "");
+    const cableVariant = item.category === "cable" ? splitCableVariant(item.variantName, item.name) : null;
+    setItemFamily(item.category === "cable" ? "cable" : item.itemFamily || "");
+    setVariantName(cableVariant?.material ?? item.variantName ?? ""); setVariantSize(cableVariant?.size ?? "");
     if (item.category === "functional_block") {
       setMachineKind("functional_block"); setIsMultiblockFormOpen(true);
     } else {
@@ -96,11 +129,38 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
     }
   }
 
+  function changeToolMaterial(value: string): void {
+    const matchingTool = catalog.find((item) => item.category === "tool" && item.variantName === value);
+    setVariantName(value);
+    if (!matchingTool) return;
+    setCraftingUses(matchingTool.craftingUses ?? 1);
+    setTotalDurability(matchingTool.totalDurability ?? 1);
+    setDurability(matchingTool.durability ?? 1);
+  }
+
   function closeItemForm(): void {
-    setIsItemFormOpen(false); setEditingItemId(null); setItemName(""); setIdentifier("");
+    setIsItemFormOpen(false); setEditingItemId(null); setItemName(""); setIdentifierNamespace(""); setIdentifierName("");
     setModName(""); setCategory("block"); setCustomCategory(""); setColor("#8fd694");
     setCraftingUses(1); setTotalDurability(1); setDurability(1);
-    setItemFamily(""); setVariantName("");
+    setItemFamily(""); setVariantName(""); setVariantSize("");
+  }
+
+  function changeItemName(value: string): void {
+    setItemName(value);
+    setIdentifierName(itemIdFromName(value));
+    if (category !== "tool") return;
+    const inferred = inferToolNameFields(value, catalog);
+    if (inferred) { setItemFamily(inferred.itemFamily); changeToolMaterial(inferred.variantName); }
+  }
+
+  function changeIdentifierName(value: string): void {
+    const normalized = normalizeItemIdInput(value);
+    setIdentifierName(normalized);
+    const inferredName = nameFromItemId(normalized);
+    setItemName(inferredName);
+    if (category !== "tool") return;
+    const inferred = inferToolNameFields(inferredName, catalog);
+    if (inferred) { setItemFamily(inferred.itemFamily); changeToolMaterial(inferred.variantName); }
   }
 
   async function removeItem(item: CatalogItemModel): Promise<void> {
@@ -143,9 +203,9 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
   }
   function closeMultiblockForm(): void {
     setIsMultiblockFormOpen(false); setEditingItemId(null); setEditingMultiblockId(null); setMultiblockName("");
-    setItemName(""); setIdentifier(""); setModName(""); setCategory("block"); setCustomCategory(""); setColor("#8fd694");
+    setItemName(""); setIdentifierNamespace(""); setIdentifierName(""); setModName(""); setCategory("block"); setCustomCategory(""); setColor("#8fd694");
     setCraftingUses(1); setTotalDurability(1); setDurability(1);
-    setItemFamily(""); setVariantName("");
+    setItemFamily(""); setVariantName(""); setVariantSize("");
     setMachineKind("functional_block"); setDimensions({ width: 1, depth: 1, height: 1 }); setCanShareWalls(false); setRequirements([{ itemId: 0, quantity: 1 }]);
   }
   async function removeMultiblock(item: MultiblockModel): Promise<void> {
@@ -154,50 +214,70 @@ export function CatalogView({ project, onOpenRecipe }: CatalogViewProps) {
     catch (cause) { const text = toMessage(cause); setError(text); notify("error", "Could not delete multiblock", text); }
   }
 
+  const catalogItems = catalog.filter((item) => item.category !== "functional_block" && item.category !== "tool");
+  const tools = catalog.filter((item) => item.category === "tool");
+  const functionalBlocks = catalog.filter((item) => item.category === "functional_block");
+  const filteredCatalogItems = catalogItems.filter((item) => matchesCatalogQuery(item, itemQuery));
+  const filteredTools = tools.filter((item) => matchesCatalogQuery(item, toolQuery));
+  const filteredFunctionalBlocks = functionalBlocks.filter((item) => matchesCatalogQuery(item, machineQuery));
+  const filteredMultiblocks = multiblocks.filter((item) => matchesMultiblockQuery(item, machineQuery));
+
   return <section className="catalog-view" aria-labelledby="catalog-view-title">
     <div className="catalog-view__summary"><div><h2 id="catalog-view-title">Item catalog</h2><p>Add the items, blocks, machines, cables, pipes, and tools used by this planner.</p></div>
-      <div className="catalog-view__counts"><span><strong>{catalog.filter((item) => item.category !== "tool" && item.category !== "functional_block").length}</strong> items</span><span><strong>{catalog.filter((item) => item.category === "tool").length}</strong> tools</span><span><strong>{catalog.filter((item) => item.category === "functional_block").length + multiblocks.length}</strong> machines</span></div>
+      <div className="catalog-view__counts"><span><strong>{catalogItems.length}</strong> items</span><span><strong>{tools.length}</strong> tools</span><span><strong>{functionalBlocks.length + multiblocks.length}</strong> machines</span></div>
     </div>
     {message && <p className="catalog-view__notice" role="status">{message}</p>}
     {error && <p className="catalog-view__notice catalog-view__notice--error" role="alert">{error}</p>}
     <div className="catalog-view__lists">
-      <section><div className="multiblock-list__header"><div><h3>Items and blocks</h3><span>{catalog.filter((item) => item.category !== "functional_block" && item.category !== "tool").length} total</span></div><button className="button button--secondary" type="button" onClick={() => { setCategory("item"); setIsItemFormOpen(true); }}>New item or block</button></div>
-        <FamilyCatalog items={catalog.filter((item) => item.category !== "functional_block" && item.category !== "tool")} emptyMessage="No items or blocks yet." onView={setViewingItem} onEdit={editItem} onRemove={removeItem} />
+      <section><div className="multiblock-list__header"><div><h3>Items and blocks</h3><span>{catalogItems.length} total</span></div><button className="button button--secondary" type="button" onClick={() => { setCategory("item"); setIsItemFormOpen(true); }}>New item or block</button></div>
+        <CatalogSearch label="Search items and blocks" value={itemQuery} onChange={setItemQuery} />
+        <FamilyCatalog items={filteredCatalogItems} emptyMessage={itemQuery.trim() ? "No items or blocks match this search." : "No items or blocks yet."} onView={setViewingItem} onEdit={editItem} onRemove={removeItem} />
       </section>
-      <section><div className="multiblock-list__header"><div><h3>Tools</h3><span>{catalog.filter((item) => item.category === "tool").length} total</span></div><button className="button button--secondary" type="button" onClick={() => { setCategory("tool"); setIsItemFormOpen(true); }}>New tool</button></div>
-        <FamilyCatalog items={catalog.filter((item) => item.category === "tool")} emptyMessage="No tools yet." onView={setViewingItem} onEdit={editItem} onRemove={removeItem} />
+      <section><div className="multiblock-list__header"><div><h3>Tools</h3><span>{tools.length} total</span></div><button className="button button--secondary" type="button" onClick={() => { setCategory("tool"); setIsItemFormOpen(true); }}>New tool</button></div>
+        <CatalogSearch label="Search tools" value={toolQuery} onChange={setToolQuery} />
+        <FamilyCatalog items={filteredTools} emptyMessage={toolQuery.trim() ? "No tools match this search." : "No tools yet."} onView={setViewingItem} onEdit={editItem} onRemove={removeItem} />
       </section>
       <section className="machine-list"><div className="multiblock-list__header"><div><h3>Machines</h3><span>Functional blocks and multiblocks</span></div><button className="button button--secondary" type="button" onClick={() => { setMachineKind("functional_block"); setCategory("functional_block"); setIsMultiblockFormOpen(true); }}>New machine</button></div>
-        {catalog.some((item) => item.category === "functional_block") || multiblocks.length ? <ul>
-          {catalog.filter((item) => item.category === "functional_block").map((item) => <li className="machine-list__item" key={`item-${item.id}`}><div className="machine-list__heading"><div><strong>{catalogDisplayName(item)}</strong><span>{item.modName || "Manual"} · Functional block</span></div><div className="catalog-item__actions"><IconAction icon="pi-eye" label="View" onClick={() => setViewingItem(item)} />{item.sourceType === "manual" && <><IconAction icon="pi-pencil" label="Edit" onClick={() => editItem(item)} /><IconAction icon="pi-trash" label="Delete" onClick={() => void removeItem(item)} /></>}</div></div><MachineCapabilities recipes={recipes.filter((recipe) => recipe.processors.some((processor) => processor.type === "catalog_item" && processor.item.id === item.id))} /></li>)}
-          {multiblocks.map((item) => <li className="machine-list__item" key={`multiblock-${item.id}`}><div className="machine-list__heading"><div><strong>{titleCaseDisplayName(item.name)}</strong><span>{item.widthBlocks} × {item.depthBlocks} × {item.heightBlocks} · Multiblock</span></div><div className="multiblock-list__actions catalog-item__actions"><IconAction icon="pi-eye" label="View" onClick={() => setViewingMultiblock(item)} /><IconAction icon="pi-pencil" label="Edit" onClick={() => editMultiblock(item)} /><IconAction icon="pi-trash" label="Delete" onClick={() => void removeMultiblock(item)} /></div></div><MachineCapabilities recipes={recipes.filter((recipe) => recipe.processors.some((processor) => processor.type === "multiblock" && processor.multiblock.id === item.id))} /></li>)}
-        </ul> : <p>No machines yet. Add a functional block or multiblock.</p>}
+        <CatalogSearch label="Search machines" value={machineQuery} onChange={setMachineQuery} />
+        {filteredFunctionalBlocks.length || filteredMultiblocks.length ? <ul>
+          {filteredFunctionalBlocks.map((item) => <li className="machine-list__item" key={`item-${item.id}`}><div className="machine-list__heading"><div><strong>{catalogDisplayName(item)}</strong><span>{item.modName || "Manual"} · Functional block</span></div><div className="catalog-item__actions"><IconAction icon="pi-eye" label="View" onClick={() => setViewingItem(item)} />{item.sourceType === "manual" && <><IconAction icon="pi-pencil" label="Edit" onClick={() => editItem(item)} /><IconAction icon="pi-trash" label="Delete" onClick={() => void removeItem(item)} /></>}</div></div><MachineCapabilities recipes={recipes.filter((recipe) => recipe.processors.some((processor) => processor.type === "catalog_item" && processor.item.id === item.id))} /></li>)}
+          {filteredMultiblocks.map((item) => <li className="machine-list__item" key={`multiblock-${item.id}`}><div className="machine-list__heading"><div><strong>{titleCaseDisplayName(item.name)}</strong><span>{item.widthBlocks} × {item.depthBlocks} × {item.heightBlocks} · Multiblock</span></div><div className="multiblock-list__actions catalog-item__actions"><IconAction icon="pi-eye" label="View" onClick={() => setViewingMultiblock(item)} /><IconAction icon="pi-pencil" label="Edit" onClick={() => editMultiblock(item)} /><IconAction icon="pi-trash" label="Delete" onClick={() => void removeMultiblock(item)} /></div></div><MachineCapabilities recipes={recipes.filter((recipe) => recipe.processors.some((processor) => processor.type === "multiblock" && processor.multiblock.id === item.id))} /></li>)}
+        </ul> : <p>{machineQuery.trim() ? "No machines match this search." : "No machines yet. Add a functional block or multiblock."}</p>}
       </section>
     </div>
-    {isItemFormOpen && <div className="dialog-backdrop" role="presentation"><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="item-form-title"><div className="dialog__header"><div><p className="dialog__eyebrow">Catalog</p><h2 id="item-form-title">{editingItemId === null ? "New item or block" : "Edit item or block"}</h2></div><button className="dialog__close" type="button" aria-label="Close" onClick={closeItemForm}>×</button></div><form className="dialog__form catalog-item-form" onSubmit={(event) => void saveItem(event)}>
-      <label className="field"><span className="field__label">Name</span><input className="field__input" value={itemName} onChange={(event) => setItemName(event.target.value)} autoFocus required /></label>
-      <label className="field"><span className="field__label">Type</span><select className="field__input" value={category} onChange={(event) => setCategory(event.target.value)}><option value="item">Item</option><option value="block">Block</option><option value="tool">Tool</option><option value="cable">Cable</option><option value="pipe">Pipe</option>{[...new Set(catalog.map((item) => item.category))].filter((item) => !BUILT_IN_CATEGORIES.includes(item)).map((item) => <option value={item} key={item}>{categoryLabel(item)}</option>)}<option value="__custom__">＋ Add custom type…</option></select></label>
+    {isItemFormOpen && <div className="dialog-backdrop" role="presentation"><section className={`dialog dialog--catalog-item${category === "cable" ? " dialog--catalog-cable" : ""}`} role="dialog" aria-modal="true" aria-labelledby="item-form-title"><div className="dialog__header"><div><p className="dialog__eyebrow">Catalog</p><h2 id="item-form-title">{editingItemId === null ? "New item or block" : "Edit item or block"}</h2></div><button className="dialog__close" type="button" aria-label="Close" onClick={closeItemForm}>×</button></div><form className="dialog__form catalog-item-form" onSubmit={(event) => void saveItem(event)}>
+      <label className="field"><span className="field__label">Name</span><input className="field__input" value={itemName} onChange={(event) => changeItemName(event.target.value)} autoFocus required /></label>
+      <label className="field"><span className="field__label">Type</span><select className="field__input" value={category} onChange={(event) => { const next = event.target.value; setCategory(next); if (next === "cable") setItemFamily("cable"); }}><option value="item">Item</option><option value="block">Block</option><option value="tool">Tool</option><option value="cable">Cable</option><option value="pipe">Pipe</option>{[...new Set(catalog.map((item) => item.category))].filter((item) => !BUILT_IN_CATEGORIES.includes(item)).map((item) => <option value={item} key={item}>{categoryLabel(item)}</option>)}<option value="__custom__">＋ Add custom type…</option></select></label>
       {category === "__custom__" && <label className="field"><span className="field__label">Custom type</span><input className="field__input" value={customCategory} onChange={(event) => setCustomCategory(event.target.value)} placeholder="Fluid, dust, circuit…" required autoFocus /></label>}
-      <fieldset className="item-family-fields"><legend>Variant family (optional)</legend>
-        <label className="field"><span className="field__label">Family</span><input className="field__input" value={itemFamily} onChange={(event) => setItemFamily(normalizeFamilyInput(event.target.value))} onBlur={() => setItemFamily((current) => normalizeFamilyName(current))} placeholder="casting-mold" /><small className="field__hint">Spaces become hyphens automatically, for example: casting-mold.</small></label>
-        <label className="field"><span className="field__label">Variant / material</span><input className="field__input" value={variantName} onChange={(event) => setVariantName(event.target.value)} placeholder="Damascus Steel" /></label>
+      <fieldset className={`item-family-fields${category === "cable" ? " item-family-fields--cable" : ""}`}><legend>Variant family (optional)</legend>
+        <FamilyInput id="catalog-item-family" families={catalogFamilies(catalog)} value={category === "cable" ? "cable" : itemFamily} onChange={setItemFamily} disabled={category === "cable"} />
+        {category === "tool"
+          ? <ToolMaterialInput id="catalog-tool-material" items={catalog} value={variantName} onCreate={createToolIngot} onChange={changeToolMaterial} />
+          : <label className="field"><span className="field__label">Variant / material</span><input className="field__input" value={variantName} onChange={(event) => setVariantName(event.target.value)} placeholder="Damascus Steel" /></label>}
+        {category === "cable" && <label className="field"><span className="field__label">Density</span><select className="field__input" value={variantSize} onChange={(event) => setVariantSize(event.target.value)}><option value="">Select density…</option>{["1x", "2x", "4x", "8x", "16x"].map((density) => <option value={density} key={density}>{density}</option>)}</select></label>}
       </fieldset>
       {category === "tool" && <fieldset className="tool-attributes"><legend>Tool durability</legend>
         <label className="field"><span className="field__label">Crafting uses</span><input className="field__input" type="number" min="-1" value={craftingUses} onChange={(event) => setCraftingUses(Number(event.target.value))} required /><small className="field__hint">Use 0 or -1 for an infinite, non-consumable tool.</small></label>
         <label className="field"><span className="field__label">Total durability</span><input className="field__input" type="number" min="1" value={totalDurability} onChange={(event) => setTotalDurability(Number(event.target.value))} required /></label>
         <label className="field"><span className="field__label">Durability</span><input className="field__input" type="number" min="1" value={durability} onChange={(event) => setDurability(Number(event.target.value))} required /></label>
       </fieldset>}
-      <label className="field"><span className="field__label">Namespace or mod (optional)</span><input className="field__input" value={modName} onChange={(event) => setModName(event.target.value)} placeholder="Minecraft, Create, GregTech…" /></label>
-      <label className="field"><span className="field__label">Identifier (optional)</span><input className="field__input" value={identifier} onChange={(event) => setIdentifier(event.target.value)} placeholder="minecraft:iron_ingot" /></label>
+      <ModNameInput id="catalog-item-mod" namespaces={namespaces} value={modName} onChange={setModName} onSelect={(entry) => { setModName(entry.displayName); setIdentifierNamespace(entry.namespace); }} />
+      <fieldset className="item-family-fields"><legend>Identifier (optional)</legend>
+          <NamespaceInput id="catalog-item-namespace" value={identifierNamespace} onChange={setIdentifierNamespace} />
+        <label className="field"><span className="field__label">Item ID</span><input className="field__input" value={identifierName} onFocus={(event) => event.currentTarget.select()} onChange={(event) => changeIdentifierName(event.target.value)} placeholder="iron_ingot" required={Boolean(identifierNamespace)} /></label>
+      </fieldset>
       <label className="field"><span className="field__label">Color</span><input className="field__input catalog-item-form__color" type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>
       <div className="dialog__actions"><button className="button button--secondary" type="button" onClick={closeItemForm}>Cancel</button><button className="button button--primary" type="submit">{editingItemId === null ? "Add to catalog" : "Save changes"}</button></div>
     </form></section></div>}
     {isMultiblockFormOpen && <div className="dialog-backdrop" role="presentation"><section className="dialog multiblock-form" role="dialog" aria-modal="true" aria-labelledby="multiblock-form-title"><div className="dialog__header"><div><p className="dialog__eyebrow">Catalog</p><h2 id="multiblock-form-title">{editingItemId !== null ? "Edit functional block" : editingMultiblockId !== null ? "Edit multiblock" : "New machine"}</h2></div><button className="dialog__close" type="button" aria-label="Close" onClick={closeMultiblockForm}>×</button></div>
       {editingMultiblockId === null && editingItemId === null && <label className="field machine-form__kind"><span className="field__label">Machine structure</span><select className="field__input" value={machineKind} onChange={(event) => { const kind = event.target.value as "functional_block" | "multiblock"; setMachineKind(kind); if (kind === "functional_block") setCategory("functional_block"); }}><option value="functional_block">Single functional block</option><option value="multiblock">Multiblock structure</option></select></label>}
       {machineKind === "functional_block" && editingMultiblockId === null ? <form className="dialog__form catalog-item-form" onSubmit={(event) => void saveItem(event)}>
-        <label className="field"><span className="field__label">Name</span><input className="field__input" value={itemName} onChange={(event) => setItemName(event.target.value)} autoFocus required /></label>
-        <label className="field"><span className="field__label">Namespace or mod (optional)</span><input className="field__input" value={modName} onChange={(event) => setModName(event.target.value)} placeholder="Minecraft, Create, GregTech…" /></label>
-        <label className="field"><span className="field__label">Identifier (optional)</span><input className="field__input" value={identifier} onChange={(event) => setIdentifier(event.target.value)} placeholder="gregtech:macerator" /></label>
+        <label className="field"><span className="field__label">Name</span><input className="field__input" value={itemName} onChange={(event) => changeItemName(event.target.value)} autoFocus required /></label>
+        <ModNameInput id="catalog-machine-mod" namespaces={namespaces} value={modName} onChange={setModName} onSelect={(entry) => { setModName(entry.displayName); setIdentifierNamespace(entry.namespace); }} />
+        <fieldset className="item-family-fields"><legend>Identifier (optional)</legend>
+          <NamespaceInput id="catalog-machine-namespace" value={identifierNamespace} onChange={setIdentifierNamespace} />
+          <label className="field"><span className="field__label">Item ID</span><input className="field__input" value={identifierName} onFocus={(event) => event.currentTarget.select()} onChange={(event) => changeIdentifierName(event.target.value)} placeholder="macerator" required={Boolean(identifierNamespace)} /></label>
+        </fieldset>
         <label className="field"><span className="field__label">Color</span><input className="field__input catalog-item-form__color" type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>
         <div className="dialog__actions"><button className="button button--secondary" type="button" onClick={closeMultiblockForm}>Cancel</button><button className="button button--primary" type="submit">{editingItemId === null ? "Create functional block" : "Save changes"}</button></div>
       </form> : <form className="dialog__form" onSubmit={(event) => void saveMultiblock(event)}>
@@ -268,6 +348,34 @@ function FamilyCatalog({ items, emptyMessage, onView, onEdit, onRemove }: Catalo
   )}</div>;
 }
 
+function CatalogSearch({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <label className="catalog-search">
+    <i className="pi pi-search" aria-hidden="true" />
+    <input type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} />
+    {value && <button type="button" aria-label={`Clear ${label.toLocaleLowerCase()}`} onClick={() => onChange("")}>×</button>}
+  </label>;
+}
+
+function matchesCatalogQuery(item: CatalogItemModel, query: string): boolean {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery) return true;
+  return [
+    catalogDisplayName(item), item.name, item.itemIdentifier, item.modName, item.category,
+    item.itemFamily, item.variantName,
+  ].filter(Boolean).some((value) => String(value).toLocaleLowerCase().includes(normalizedQuery));
+}
+
+function matchesMultiblockQuery(item: MultiblockModel, query: string): boolean {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery) return true;
+  return [
+    item.name, "multiblock",
+    ...item.requirements.flatMap((requirement) => [
+      requirement.item.name, requirement.item.itemIdentifier, requirement.item.modName,
+    ]),
+  ].filter(Boolean).some((value) => String(value).toLocaleLowerCase().includes(normalizedQuery));
+}
+
 function IconAction({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
   return <button className={`catalog-item__action catalog-item__action--${icon.replace("pi-", "")}`} type="button" aria-label={label} title={label} onClick={onClick}><i className={`pi ${icon}`} aria-hidden="true" /></button>;
 }
@@ -297,8 +405,14 @@ function RelatedMultiblockCards({ multiblocks, onEdit }: { multiblocks: Multiblo
 
 function MachineCapabilities({ recipes }: { recipes: RecipeModel[] }) {
   if (!recipes.length) return <small className="machine-list__empty">No input/output recipes assigned.</small>;
-  return <div className="machine-list__recipes">{recipes.map((recipe) => <div className="machine-list__recipe" key={recipe.id}><span><small>Input</small>{recipe.ingredients.length ? recipe.ingredients.map((ingredient) => `${catalogDisplayName(ingredient.item)} ×${ingredient.quantity}`).join(" + ") : "No inputs"}</span><b aria-hidden="true">→</b><span><small>Output</small>{[
+  return <div className="machine-list__recipes">{recipes.map((recipe) => <div className="machine-list__recipe" key={recipe.id}><span><small>Input · {recipeTypeLabel(recipe.recipeType)}</small>{recipe.ingredients.length ? recipe.ingredients.map((ingredient) => `${catalogDisplayName(ingredient.item)} ×${ingredient.quantity}`).join(" + ") : "No inputs"}</span><b aria-hidden="true">→</b><span><small>Output</small>{[
     `${catalogDisplayName(recipe.output)} ×${recipe.outputQuantity}`,
     ...recipe.additionalOutputs.map((output) => `${catalogDisplayName(output.item)} ×${output.quantity}`),
   ].join(" + ")}</span></div>)}</div>;
+}
+
+function splitCableVariant(value: string | null | undefined, itemName: string): { material: string; size: string } {
+  const [material, encodedSize] = (value || "").split(":");
+  const inferredSize = itemName.match(/\b(1x|2x|4x|8x|16x)\b/iu)?.[1]?.toLocaleLowerCase() || "";
+  return { material: material || "", size: encodedSize || inferredSize };
 }

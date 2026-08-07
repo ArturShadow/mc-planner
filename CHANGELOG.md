@@ -6,10 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Creating a catalog entry with an identifier already stored outside the current project no longer exposes a SQLite unique-constraint error.
+- The catalog loads correctly after joining items with their registered namespaces.
+
 ### Added
 
+- Recipe ingredients with a selected family expose an optional persisted variant constraint, allowing fixed requirements such as Rubber Sheet while blank variants follow the recipe material.
+- Recipe-tree nodes with family variants provide an inline variant selector directly inside the item card.
+- Process-time details show the total accumulated duration beside the requested output, treating instantaneous recipes as zero seconds.
+- Catalog and inline recipe forms synchronize Name and Item ID for items, tools, and machines; tool names also infer known material variants and their remaining family name.
+- Recipe trees and recipe output/input selectors display family-based materials and tools as logical names such as Plate and Wire Cutter, while material variants are selected separately; tool requirements choose a family first and a concrete variant afterward.
+- Machine and tool-material pickers can search existing entries and create ingots, single-block machines, or multiblocks in context.
+- Recipe trees can search and center nodes, highlight the selected node, and exclude or restore its branch from the selected-node toolbar.
+- Clicking an item in the production details panel selects and centers its corresponding tree node.
+- Inline catalog creation keeps the item type editable, supports cable material and density, and reuses existing identifiers instead of attempting duplicates.
+- Recipe tree branches can now stop at an intermediate item and treat it as a raw material, removing unnecessary descendant recipes from the tree, cost, and process-time summaries.
+- Independent catalog searches for items and blocks, tools, and machines, matching names, identifiers, mods, categories, families, variants, and multiblock requirements.
+- Recipe tree canvases provide a re-render action that rebuilds and refits the visual graph on demand.
+- Recipes carry extensible namespaced process types such as `minecraft:smelting` and `minecraft:blasting`, with matching default Vanilla machines and processing times.
+- Vanilla projects include Furnace and Blast Furnace variants for iron, gold, and copper ores and raw materials.
+- New Minecraft 1.20.1 projects seed the complete Vanilla item and block catalog plus all calculable crafting, cooking, and stonecutting recipes.
+- Recipe selectors can open the full catalog form in the same modal when creating a missing item, block, tool, or functional machine, then return with the new entry selected.
+- Catalog forms edit namespace and item ID separately while persisting one canonical `namespace:item_id` identifier.
+- Catalog namespaces store one technical ID and display name shared by all corresponding items, blocks, tools, and machines.
+- Namespace fields autocomplete registered mod IDs while showing their display names.
+- Mod-name controls show the available namespaces in a searchable menu and fill their technical ID below; newly typed mod/namespace pairs are registered when the catalog item is saved.
+- Family controls require selecting an existing canonical family or explicitly creating a new one, preventing accidental duplicate families caused by typos.
+- Cable catalog forms lock the `cable` family, capture material and canonical densities (`1x`, `2x`, `4x`, `8x`, `16x`) separately, and align all variant fields in one row.
+- Item and cable dialogs use wider responsive layouts so family, material, density, and identifier fields are not compressed.
+- Tool material variants are selected from the ingots currently available in the catalog instead of being entered as unrestricted text.
+- Minecraft 1.20.1 recipe groups and item tags seed shared item families and variants, collapse equivalent Vanilla recipes into one logical entry, and prevent family-aware recipe-tree cycles.
 - The current-project card displays whether the workspace is Vanilla, Technical Vanilla, or a Modpack.
 - Project cards display their type and provide an edit action for changing the name, type, Minecraft version, and Vanilla catalog setting.
+- Project cards can delete a project and all of its associated planning data after confirmation.
 
 - A separate Recipes workspace for creating persistent input/output recipes, assigning optional alternative machines with individual production times, and exploring nested ingredient trees.
 - Recipe trees calculate every ingredient quantity, processing batch, and machine time from an editable target quantity at the root.
@@ -50,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The Recipes workspace keeps the recipe list, production tree, and details panel separated at wide sizes, stacks them when the canvas becomes narrow, prevents the minimap from covering the tree, and keeps the production root visible after the canvas is resized.
 - Read-only catalog entries no longer display their View icon using the destructive Delete color.
 - Seeded Vanilla recipes are read-only in Vanilla and Technical Vanilla projects, editable in Modpacks, and protected from deletion everywhere.
 - Long recipe lists scroll independently instead of extending beyond the viewport.
@@ -65,6 +97,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Production-tree quantity controls and recipe actions use larger, more readable text.
+- Tool material selectors are searchable autocompletes that filter the ingots available in the catalog and support keyboard selection.
 - Catalog items and tools are now distinct types and appear in separate catalog sections.
 - Machine creation now uses one adaptive form for choosing a single functional block or a multiblock structure.
 

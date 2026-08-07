@@ -3,12 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectModel } from "../../models/project.model";
 import { CatalogView } from "./CatalogView";
-import { createCatalogItem, createMultiblock, deleteCatalogItem, deleteMultiblock, listCompatibleCatalog, listMultiblocks, updateCatalogItem, updateMultiblock } from "./catalog.repository";
+import { createCatalogItem, createMultiblock, deleteCatalogItem, deleteMultiblock, listCatalogNamespaces, listCompatibleCatalog, listMultiblocks, updateCatalogItem, updateMultiblock, updateToolMaterialAttributes } from "./catalog.repository";
 import { listRecipes } from "../recipes/recipes.repository";
 
 vi.mock("./catalog.repository", () => ({
   createCatalogItem: vi.fn(), updateCatalogItem: vi.fn(), deleteCatalogItem: vi.fn(), createMultiblock: vi.fn(), updateMultiblock: vi.fn(), deleteMultiblock: vi.fn(),
-  listCompatibleCatalog: vi.fn(), listMultiblocks: vi.fn(),
+  listCatalogNamespaces: vi.fn(), listCompatibleCatalog: vi.fn(), listMultiblocks: vi.fn(),
+  updateToolMaterialAttributes: vi.fn(),
 }));
 vi.mock("../recipes/recipes.repository", () => ({ listRecipes: vi.fn() }));
 
@@ -17,11 +18,13 @@ const project: ProjectModel = { id: 1, name: "Pack", baseWidthChunks: 1, baseHei
 describe("CatalogView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(listCatalogNamespaces).mockResolvedValue([{ id: 1, namespace: "gtceu", displayName: "GregTech" }]);
     vi.mocked(listCompatibleCatalog).mockResolvedValue([]);
     vi.mocked(listMultiblocks).mockResolvedValue([]);
     vi.mocked(listRecipes).mockResolvedValue([]);
     vi.mocked(createCatalogItem).mockResolvedValue(100);
     vi.mocked(updateCatalogItem).mockResolvedValue();
+    vi.mocked(updateToolMaterialAttributes).mockResolvedValue();
     vi.mocked(deleteCatalogItem).mockResolvedValue();
     vi.mocked(createMultiblock).mockResolvedValue();
     vi.mocked(updateMultiblock).mockResolvedValue();
@@ -33,11 +36,38 @@ describe("CatalogView", () => {
     render(<CatalogView project={project} />);
     await user.click(screen.getByRole("button", { name: "New machine" }));
     await user.type(screen.getByLabelText("Name"), "Macerator");
-    await user.type(screen.getByLabelText("Identifier (optional)"), "gregtech:macerator");
+    await user.click(screen.getByLabelText("Mod name (optional)"));
+    await user.click(screen.getByRole("option", { name: /GregTech/ }));
+    expect(screen.getByLabelText("Namespace")).toHaveValue("gtceu");
+    expect(screen.getByLabelText("Mod name (optional)")).toHaveValue("GregTech");
+    await user.type(screen.getByLabelText("Item ID"), "macerator");
     await user.click(screen.getByRole("button", { name: "Create functional block" }));
     await waitFor(() => expect(createCatalogItem).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Macerator", category: "functional_block", itemIdentifier: "gregtech:macerator",
+      name: "Macerator", category: "functional_block", itemIdentifier: "gtceu:macerator", modName: "GregTech",
     })));
+  });
+
+  it("autofills a tool family, material, and item id from its name", async () => {
+    const ironIngot = { id: 20, name: "Iron Ingot", modName: null, itemIdentifier: "minecraft:iron_ingot", category: "item", color: null, minecraftVersion: null, sourceType: "manual" as const, sourceId: null, itemFamily: "ingot", variantName: "iron" };
+    vi.mocked(listCompatibleCatalog).mockResolvedValue([ironIngot]);
+    const user = userEvent.setup();
+    render(<CatalogView project={project} />);
+    await user.click(await screen.findByRole("button", { name: "New tool" }));
+    await user.type(screen.getByLabelText("Name"), "Iron File");
+
+    expect(screen.getByLabelText("Item ID")).toHaveValue("iron_file");
+    expect(screen.getByLabelText("Family")).toHaveValue("file");
+    expect(screen.getByLabelText("Variant / material")).toHaveValue("Iron Ingot");
+  });
+
+  it("autofills a machine name while normalizing spaces typed in its item id", async () => {
+    const user = userEvent.setup();
+    render(<CatalogView project={project} />);
+    await user.click(screen.getByRole("button", { name: "New machine" }));
+    await user.type(screen.getByLabelText("Item ID"), "steam macerator");
+
+    expect(screen.getByLabelText("Item ID")).toHaveValue("steam_macerator");
+    expect(screen.getByLabelText("Name")).toHaveValue("Steam Macerator");
   });
 
   it("creates a custom item type from the type selector", async () => {
@@ -50,6 +80,22 @@ describe("CatalogView", () => {
     await user.click(screen.getByRole("button", { name: "Add to catalog" }));
     await waitFor(() => expect(createCatalogItem).toHaveBeenCalledWith(expect.objectContaining({
       name: "Witch Water", category: "Fluid",
+    })));
+  });
+
+  it("stores cable material and size as one canonical variant", async () => {
+    const user = userEvent.setup();
+    render(<CatalogView project={project} />);
+    await user.click(screen.getByRole("button", { name: "New item or block" }));
+    await user.type(screen.getByLabelText("Name"), "4x Copper Cable");
+    await user.selectOptions(screen.getByLabelText("Type"), "cable");
+    expect(screen.getByLabelText("Family")).toHaveValue("cable");
+    expect(screen.getByLabelText("Family")).toBeDisabled();
+    await user.type(screen.getByLabelText("Variant / material"), "copper");
+    await user.selectOptions(screen.getByLabelText("Density"), "4x");
+    await user.click(screen.getByRole("button", { name: "Add to catalog" }));
+    await waitFor(() => expect(createCatalogItem).toHaveBeenCalledWith(expect.objectContaining({
+      category: "cable", itemFamily: "cable", variantName: "copper:4x",
     })));
   });
 
@@ -76,12 +122,38 @@ describe("CatalogView", () => {
     expect(toolsSection).not.toHaveTextContent("Iron Ingot");
   });
 
+  it("searches items, tools, and machines independently", async () => {
+    const user = userEvent.setup();
+    const iron = { id: 12, name: "Iron Ingot", modName: "Minecraft", itemIdentifier: "minecraft:iron_ingot", category: "item" as const, color: null, minecraftVersion: null, sourceType: "manual" as const, sourceId: null };
+    const copper = { ...iron, id: 13, name: "Copper Ingot", itemIdentifier: "minecraft:copper_ingot" };
+    const hammer = { ...iron, id: 14, name: "Forge Hammer", itemIdentifier: "gregtech:forge_hammer", category: "tool" as const };
+    const wrench = { ...hammer, id: 15, name: "Wrench", itemIdentifier: "create:wrench" };
+    const macerator = { ...iron, id: 16, name: "Macerator", modName: "GregTech", itemIdentifier: "gregtech:macerator", category: "functional_block" as const };
+    vi.mocked(listCompatibleCatalog).mockResolvedValue([iron, copper, hammer, wrench, macerator]);
+    vi.mocked(listMultiblocks).mockResolvedValue([{ id: 20, name: "Blast Furnace", symbol: "B", widthBlocks: 3, depthBlocks: 3, heightBlocks: 4, canShareWalls: false, createdAt: "now", updatedAt: "now", requirements: [] }]);
+    render(<CatalogView project={project} />);
+
+    await user.type(await screen.findByRole("searchbox", { name: "Search items and blocks" }), "copper");
+    expect(screen.getByRole("heading", { name: "Items and blocks" }).closest("section")).toHaveTextContent("Copper Ingot");
+    expect(screen.getByRole("heading", { name: "Items and blocks" }).closest("section")).not.toHaveTextContent("Iron Ingot");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search tools" }), "create");
+    expect(screen.getByRole("heading", { name: "Tools" }).closest("section")).toHaveTextContent("Wrench");
+    expect(screen.getByRole("heading", { name: "Tools" }).closest("section")).not.toHaveTextContent("Forge Hammer");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search machines" }), "blast");
+    expect(screen.getByRole("heading", { name: "Machines" }).closest("section")).toHaveTextContent("Blast Furnace");
+    expect(screen.getByRole("heading", { name: "Machines" }).closest("section")).not.toHaveTextContent("Macerator");
+  });
+
   it("updates a manually created catalog item", async () => {
-    vi.mocked(listCompatibleCatalog).mockResolvedValue([{ id: 12, name: "Macerator", modName: "GregTech", itemIdentifier: "gregtech:macerator", category: "functional_block", color: "#111111", minecraftVersion: null, sourceType: "manual", sourceId: null }]);
+    vi.mocked(listCompatibleCatalog).mockResolvedValue([{ id: 12, name: "Macerator", modName: "GregTech", itemIdentifier: "gtceu:macerator", category: "functional_block", color: "#111111", minecraftVersion: null, sourceType: "manual", sourceId: null }]);
     const user = userEvent.setup();
     render(<CatalogView project={project} />);
     await screen.findAllByRole("button", { name: "View" }).then((buttons) => user.click(buttons[buttons.length - 1]));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Namespace")).toHaveValue("gtceu");
+    expect(screen.getByLabelText("Item ID")).toHaveValue("macerator");
     await user.clear(screen.getByLabelText("Name")); await user.type(screen.getByLabelText("Name"), "Electric Macerator");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(updateCatalogItem).toHaveBeenCalledWith(12, expect.objectContaining({ name: "Electric Macerator", category: "functional_block" })));

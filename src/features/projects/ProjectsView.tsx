@@ -9,11 +9,12 @@ interface ProjectsViewProps {
   error: string | null;
   onCreateProject: (input: CreateProjectInput) => Promise<void>;
   onUpdateProject: (projectId: number, input: UpdateProjectInput) => Promise<void>;
+  onDeleteProject: (projectId: number) => Promise<void>;
   onOpenProject: (projectId: number) => void;
   onRetry: () => void;
 }
 
-export function ProjectsView({ projects, isLoading, error, onCreateProject, onUpdateProject, onOpenProject, onRetry }: ProjectsViewProps) {
+export function ProjectsView({ projects, isLoading, error, onCreateProject, onUpdateProject, onDeleteProject, onOpenProject, onRetry }: ProjectsViewProps) {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [survivalType, setSurvivalType] = useState<SurvivalType>("vanilla");
@@ -21,6 +22,7 @@ export function ProjectsView({ projects, isLoading, error, onCreateProject, onUp
   const [includeVanilla, setIncludeVanilla] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
 
   function closeDialog(): void {
@@ -62,6 +64,16 @@ export function ProjectsView({ projects, isLoading, error, onCreateProject, onUp
     }
   }
 
+  async function removeProject(project: ProjectModel): Promise<void> {
+    if (!window.confirm(`Delete ${titleCaseDisplayName(project.name)} and all of its planning data?`)) return;
+    setDeleteError(null);
+    try {
+      await onDeleteProject(project.id);
+    } catch (cause) {
+      setDeleteError(cause instanceof Error ? cause.message : "Could not delete the project.");
+    }
+  }
+
   return (
     <main className="projects-view">
       <header className="projects-view__header">
@@ -69,8 +81,8 @@ export function ProjectsView({ projects, isLoading, error, onCreateProject, onUp
         <button className="button button--primary" type="button" onClick={openCreateDialog}>New project</button>
       </header>
 
-      {isLoading ? <section className="projects-view__message" aria-live="polite">Loading projects…</section> : error ? (
-        <section className="projects-view__message projects-view__message--error" role="alert"><p>{error}</p><button className="button button--secondary" type="button" onClick={onRetry}>Try again</button></section>
+      {isLoading ? <section className="projects-view__message" aria-live="polite">Loading projects…</section> : error || deleteError ? (
+        <section className="projects-view__message projects-view__message--error" role="alert"><p>{error ?? deleteError}</p>{error && <button className="button button--secondary" type="button" onClick={onRetry}>Try again</button>}</section>
       ) : projects.length ? (
         <section className="projects-view__grid" aria-label="Projects">{projects.map((project) => (
           <article className="project-card" key={project.id}>
@@ -78,6 +90,7 @@ export function ProjectsView({ projects, isLoading, error, onCreateProject, onUp
               <span className="project-card__icon" aria-hidden="true">◆</span><span className="project-card__body"><strong className="project-card__title">{titleCaseDisplayName(project.name)}</strong><span className="project-card__type">{projectTypeLabel(project.survivalType)}</span><span className="project-card__meta">{project.baseWidthChunks} × {project.baseHeightChunks} chunks{project.minecraftVersion ? ` · ${project.minecraftVersion}` : ""}</span></span><span className="project-card__arrow" aria-hidden="true">→</span>
             </button>
             <button className="project-card__edit" type="button" aria-label={`Edit ${titleCaseDisplayName(project.name)}`} title="Edit project" onClick={() => openEditDialog(project)}><i className="pi pi-pencil" aria-hidden="true" /></button>
+            <button className="project-card__delete" type="button" aria-label={`Delete ${titleCaseDisplayName(project.name)}`} title="Delete project" onClick={() => void removeProject(project)}><i className="pi pi-trash" aria-hidden="true" /></button>
           </article>
         ))}</section>
       ) : (

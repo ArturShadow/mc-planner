@@ -32,6 +32,11 @@ pub fn run() {
         Migration { version: 18, description: "vanilla_workstations", sql: include_str!("../migrations/018_vanilla_workstations.sql"), kind: MigrationKind::Up },
         Migration { version: 19, description: "instant_recipe_processors", sql: include_str!("../migrations/019_instant_recipe_processors.sql"), kind: MigrationKind::Up },
         Migration { version: 20, description: "recipe_variants", sql: include_str!("../migrations/020_recipe_variants.sql"), kind: MigrationKind::Up },
+        Migration { version: 21, description: "recipe_types", sql: include_str!("../migrations/021_recipe_types.sql"), kind: MigrationKind::Up },
+        Migration { version: 22, description: "vanilla_1_20_1_seed", sql: include_str!("../migrations/022_vanilla_1_20_1_seed.sql"), kind: MigrationKind::Up },
+        Migration { version: 23, description: "catalog_namespaces", sql: include_str!("../migrations/023_catalog_namespaces.sql"), kind: MigrationKind::Up },
+        Migration { version: 24, description: "vanilla_recipe_families", sql: include_str!("../migrations/024_vanilla_recipe_families.sql"), kind: MigrationKind::Up },
+        Migration { version: 25, description: "recipe_ingredient_variants", sql: include_str!("../migrations/025_recipe_ingredient_variants.sql"), kind: MigrationKind::Up },
     ];
 
     tauri::Builder::default()

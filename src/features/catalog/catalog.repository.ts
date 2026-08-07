@@ -51,6 +51,12 @@ interface CatalogSourceRow {
   content_hash: string | null; mod_version: string | null; source_path: string | null; created_at: string;
 }
 
+export interface CatalogNamespaceModel {
+  id: number;
+  namespace: string;
+  displayName: string;
+}
+
 let databasePromise: Promise<Database> | undefined;
 function getDatabase(): Promise<Database> {
   databasePromise ??= Database.load(DATABASE_URL);
@@ -78,32 +84,57 @@ export function mapMultiblock(row: MultiblockRow): MultiblockModel {
 export async function listCompatibleCatalog(project: ProjectModel): Promise<CatalogItemModel[]> {
   const database = await getDatabase();
   const rows = await database.select<CatalogItemRow[]>(
-    `SELECT id, name, mod_name, item_identifier, category, color, minecraft_version, source_type, source_id,
+    `SELECT item.id, item.name, COALESCE(namespace.display_name, item.mod_name) AS mod_name,
+            item.item_identifier, item.category, item.color, item.minecraft_version, item.source_type, item.source_id,
             crafting_uses, total_durability, durability, item_family, variant_name
      FROM item_catalog item
-     WHERE category IS NOT NULL AND (
-       (source_type = 'vanilla' AND $1 = 1 AND (minecraft_version IS NULL OR minecraft_version = $2)) OR
-       (source_type = 'mod' AND EXISTS (
+     LEFT JOIN catalog_namespaces namespace ON namespace.id = item.namespace_id
+     WHERE item.category IS NOT NULL AND (
+       (item.source_type = 'vanilla' AND $1 = 1 AND (item.minecraft_version IS NULL OR item.minecraft_version = $2)) OR
+       (item.source_type = 'mod' AND EXISTS (
          SELECT 1 FROM catalog_sources source
          WHERE source.project_id = $3 AND source.source_type = 'mod'
            AND source.source_identifier = item.source_id AND source.adds_catalog_content = 1
-       )) OR source_type = 'manual'
-     ) ORDER BY category, name COLLATE NOCASE, id`,
+       )) OR item.source_type = 'manual'
+     ) ORDER BY item.category, item.name COLLATE NOCASE, item.id`,
     [project.includeVanilla ? 1 : 0, project.minecraftVersion, project.id],
   );
   return rows.map(mapCatalogItem);
 }
 
+export async function listCatalogNamespaces(): Promise<CatalogNamespaceModel[]> {
+  const database = await getDatabase();
+  const rows = await database.select<Array<{ id: number; namespace: string; display_name: string }>>(
+    "SELECT id, namespace, display_name FROM catalog_namespaces ORDER BY display_name COLLATE NOCASE, namespace",
+  );
+  return rows.map((row) => ({ id: row.id, namespace: row.namespace, displayName: row.display_name }));
+}
+
 export async function createCatalogItem(input: CreateCatalogItemInput): Promise<number> {
   const database = await getDatabase();
+  const identifier = input.itemIdentifier?.trim() || null;
+  if (identifier) {
+    const existing = await database.select<Array<{ id: number }>>(
+      "SELECT id FROM item_catalog WHERE item_identifier = $1 LIMIT 1",
+      [identifier],
+    );
+    if (existing[0]) return existing[0].id;
+  }
   const result = await database.execute(
     `INSERT INTO item_catalog (name, mod_name, item_identifier, category, color, source_type, crafting_uses, total_durability, durability, item_family, variant_name)
-     VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7, $8, $9, $10)`,
-    [input.name.trim(), input.modName?.trim() || null, input.itemIdentifier?.trim() || null, input.category, input.color,
+     VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7, $8, $9, $10)
+     ON CONFLICT(item_identifier) DO NOTHING`,
+    [input.name.trim(), input.modName?.trim() || null, identifier, input.category, input.color,
       input.craftingUses ?? null, input.totalDurability ?? null, input.durability ?? null,
       input.itemFamily?.trim() || null, input.variantName?.trim() || null],
   );
-  return Number(result.lastInsertId);
+  if (result.rowsAffected > 0) return Number(result.lastInsertId);
+  const existing = await database.select<Array<{ id: number }>>(
+    "SELECT id FROM item_catalog WHERE item_identifier = $1 LIMIT 1",
+    [identifier],
+  );
+  if (existing[0]) return existing[0].id;
+  throw new Error("The catalog item could not be created.");
 }
 
 export async function updateCatalogItem(id: number, input: CreateCatalogItemInput): Promise<void> {
@@ -120,6 +151,19 @@ export async function updateCatalogItem(id: number, input: CreateCatalogItemInpu
   );
 }
 
+export async function updateToolMaterialAttributes(
+  variantName: string,
+  attributes: { craftingUses: number; totalDurability: number; durability: number },
+): Promise<void> {
+  const database = await getDatabase();
+  await database.execute(
+    `UPDATE item_catalog
+     SET crafting_uses = $1, total_durability = $2, durability = $3, updated_at = CURRENT_TIMESTAMP
+     WHERE category = 'tool' AND source_type = 'manual' AND variant_name = $4`,
+    [attributes.craftingUses, attributes.totalDurability, attributes.durability, variantName.trim()],
+  );
+}
+
 export async function deleteCatalogItem(id: number): Promise<void> {
   const database = await getDatabase();
   await database.execute("DELETE FROM item_catalog WHERE id = $1 AND source_type = 'manual'", [id]);
@@ -132,11 +176,13 @@ export async function listMultiblocks(): Promise<MultiblockModel[]> {
      FROM multiblocks ORDER BY name COLLATE NOCASE, id`,
   ), database.select<MultiblockRequirementRow[]>(
     `SELECT requirement.id AS requirement_id, requirement.multiblock_id, requirement.quantity, requirement.role, requirement.notes,
-       item.id, item.name, item.mod_name, item.item_identifier, item.category, item.color,
+        item.id, item.name, COALESCE(namespace.display_name, item.mod_name) AS mod_name,
+        item.item_identifier, item.category, item.color,
        item.minecraft_version, item.source_type, item.source_id, item.crafting_uses, item.total_durability, item.durability,
        item.item_family, item.variant_name
      FROM multiblock_requirements requirement
      JOIN item_catalog item ON item.id = requirement.item_id
+     LEFT JOIN catalog_namespaces namespace ON namespace.id = item.namespace_id
      ORDER BY item.name COLLATE NOCASE`,
   )]);
   return rows.map((row) => ({ ...mapMultiblock(row), requirements: requirements

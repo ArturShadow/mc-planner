@@ -6,6 +6,7 @@ export interface RecipeIngredientModel {
   id: number;
   item: CatalogItemModel;
   quantity: number;
+  variantName?: string | null;
 }
 
 export interface RecipeOutputModel {
@@ -18,6 +19,8 @@ export interface RecipeModel {
   id: number;
   projectId: number;
   sourceType?: CatalogSourceType;
+  recipeType?: string;
+  recipeGroup?: string | null;
   output: CatalogItemModel;
   outputQuantity: number;
   additionalOutputs: RecipeOutputModel[];

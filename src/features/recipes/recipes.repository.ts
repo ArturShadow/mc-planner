@@ -7,7 +7,7 @@ const DATABASE_URL = "sqlite:mc-planner.db";
 let databasePromise: Promise<Database> | undefined;
 
 interface RecipeRow {
-  recipe_id: number; project_id: number; output_quantity: number; recipe_source_type?: CatalogSourceType;
+  recipe_id: number; project_id: number; output_quantity: number; recipe_source_type?: CatalogSourceType; recipe_type?: string; recipe_group?: string | null;
   id: number; name: string; mod_name: string | null; item_identifier: string | null;
   category: CatalogCategory; color: string | null; minecraft_version: string | null;
   source_type: CatalogSourceType; source_id: string | null;
@@ -19,6 +19,7 @@ interface IngredientRow extends RecipeRow {
   ingredient_id: number;
   recipe_id: number;
   quantity: number;
+  ingredient_variant_name?: string | null;
 }
 
 interface AdditionalOutputRow extends RecipeRow {
@@ -35,9 +36,10 @@ interface ProcessorRow extends RecipeRow {
 }
 
 export interface SaveRecipeInput {
+  recipeType?: string;
   outputItemId: number;
   outputQuantity: number;
-  ingredients: Array<{ itemId: number; quantity: number }>;
+  ingredients: Array<{ itemId: number; quantity: number; variantName?: string | null }>;
   additionalOutputs: Array<{ itemId: number; quantity: number }>;
   processors: Array<{
     type: "catalog_item" | "multiblock";
@@ -75,7 +77,7 @@ export async function listRecipes(projectId: number): Promise<RecipeModel[]> {
   const database = await getDatabase();
   const [recipes, ingredients, additionalOutputs, processors] = await Promise.all([
     database.select<RecipeRow[]>(
-      `SELECT recipe.id AS recipe_id, recipe.project_id, recipe.output_quantity, recipe.source_type AS recipe_source_type,
+      `SELECT recipe.id AS recipe_id, recipe.project_id, recipe.output_quantity, recipe.source_type AS recipe_source_type, recipe.recipe_type, recipe.recipe_group,
          item.id, item.name, item.mod_name, item.item_identifier, item.category, item.color,
          item.minecraft_version, item.source_type, item.source_id, item.crafting_uses, item.total_durability, item.durability, item.item_family, item.variant_name
        FROM recipes recipe JOIN item_catalog item ON item.id = recipe.output_item_id
@@ -83,7 +85,7 @@ export async function listRecipes(projectId: number): Promise<RecipeModel[]> {
       [projectId],
     ),
     database.select<IngredientRow[]>(
-      `SELECT ingredient.id AS ingredient_id, ingredient.recipe_id, ingredient.quantity,
+      `SELECT ingredient.id AS ingredient_id, ingredient.recipe_id, ingredient.quantity, ingredient.variant_name AS ingredient_variant_name,
          item.id, item.name, item.mod_name, item.item_identifier, item.category, item.color,
          item.minecraft_version, item.source_type, item.source_id, item.crafting_uses, item.total_durability, item.durability, item.item_family, item.variant_name, 0 AS project_id, 0 AS output_quantity
        FROM recipe_ingredients ingredient JOIN item_catalog item ON item.id = ingredient.item_id
@@ -121,13 +123,15 @@ export async function listRecipes(projectId: number): Promise<RecipeModel[]> {
     id: recipe.recipe_id,
     projectId: recipe.project_id,
     sourceType: recipe.recipe_source_type ?? "manual",
+    recipeType: recipe.recipe_type ?? "minecraft:crafting",
+    recipeGroup: recipe.recipe_group ?? null,
     output: mapCatalogItem(recipe),
     outputQuantity: recipe.output_quantity,
     additionalOutputs: additionalOutputs.filter((item) => item.recipe_id === recipe.recipe_id).map((item) => ({
       id: item.additional_output_id, item: mapCatalogItem(item), quantity: item.quantity,
     })),
     ingredients: ingredients.filter((item) => item.recipe_id === recipe.recipe_id).map((item) => ({
-      id: item.ingredient_id, item: mapCatalogItem(item), quantity: item.quantity,
+      id: item.ingredient_id, item: mapCatalogItem(item), quantity: item.quantity, variantName: item.ingredient_variant_name ?? null,
     })),
     processors: processors.filter((item) => item.recipe_id === recipe.recipe_id).map((processor) =>
       processor.processor_type === "catalog_item"
@@ -145,13 +149,13 @@ export async function listRecipes(projectId: number): Promise<RecipeModel[]> {
 export async function createRecipe(projectId: number, input: SaveRecipeInput): Promise<void> {
   const database = await getDatabase();
   const result = await database.execute(
-    "INSERT INTO recipes (project_id, output_item_id, output_quantity) VALUES ($1, $2, $3)",
-    [projectId, input.outputItemId, input.outputQuantity],
+    "INSERT INTO recipes (project_id, output_item_id, output_quantity, recipe_type) VALUES ($1, $2, $3, $4)",
+    [projectId, input.outputItemId, input.outputQuantity, input.recipeType?.trim() || "minecraft:crafting"],
   );
   for (const ingredient of input.ingredients) {
     await database.execute(
-      "INSERT INTO recipe_ingredients (recipe_id, item_id, quantity) VALUES ($1, $2, $3)",
-      [result.lastInsertId, ingredient.itemId, ingredient.quantity],
+      "INSERT INTO recipe_ingredients (recipe_id, item_id, quantity, variant_name) VALUES ($1, $2, $3, $4)",
+      [result.lastInsertId, ingredient.itemId, ingredient.quantity, ingredient.variantName ?? null],
     );
   }
   for (const output of input.additionalOutputs) {
@@ -175,16 +179,16 @@ export async function updateRecipe(id: number, input: SaveRecipeInput): Promise<
   const database = await getDatabase();
   await assertRecipeEditable(database, id);
   await database.execute(
-    "UPDATE recipes SET output_item_id = $1, output_quantity = $2 WHERE id = $3",
-    [input.outputItemId, input.outputQuantity, id],
+    "UPDATE recipes SET output_item_id = $1, output_quantity = $2, recipe_type = $3 WHERE id = $4",
+    [input.outputItemId, input.outputQuantity, input.recipeType?.trim() || "minecraft:crafting", id],
   );
   await database.execute("DELETE FROM recipe_processors WHERE recipe_id = $1", [id]);
   await database.execute("DELETE FROM recipe_additional_outputs WHERE recipe_id = $1", [id]);
   await database.execute("DELETE FROM recipe_ingredients WHERE recipe_id = $1", [id]);
   for (const ingredient of input.ingredients) {
     await database.execute(
-      "INSERT INTO recipe_ingredients (recipe_id, item_id, quantity) VALUES ($1, $2, $3)",
-      [id, ingredient.itemId, ingredient.quantity],
+      "INSERT INTO recipe_ingredients (recipe_id, item_id, quantity, variant_name) VALUES ($1, $2, $3, $4)",
+      [id, ingredient.itemId, ingredient.quantity, ingredient.variantName ?? null],
     );
   }
   for (const output of input.additionalOutputs) {

@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { createProject, listProjects, updateProject } from "./features/projects/projects.repository";
+import { createProject, deleteProject, listProjects, updateProject } from "./features/projects/projects.repository";
 import type { ProjectModel } from "./models/project.model";
 
 // Una prueba web no puede abrir el plugin nativo de SQLite. `vi.mock` reemplaza
@@ -10,11 +10,13 @@ import type { ProjectModel } from "./models/project.model";
 vi.mock("./features/projects/projects.repository", () => ({
   listProjects: vi.fn(),
   createProject: vi.fn(),
+  deleteProject: vi.fn(),
   updateProject: vi.fn(),
 }));
 
 const mockedListProjects = vi.mocked(listProjects);
 const mockedCreateProject = vi.mocked(createProject);
+const mockedDeleteProject = vi.mocked(deleteProject);
 const mockedUpdateProject = vi.mocked(updateProject);
 
 const savedProject: ProjectModel = {
@@ -35,6 +37,7 @@ describe("App project flow", () => {
     // limpios. `mockResolvedValue` imita una función async de SQLite.
     vi.clearAllMocks();
     mockedListProjects.mockResolvedValue([]);
+    mockedDeleteProject.mockResolvedValue();
   });
 
   it("shows the empty projects view after loading", async () => {
@@ -92,5 +95,19 @@ describe("App project flow", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(mockedUpdateProject).toHaveBeenCalledWith(savedProject.id, expect.objectContaining({ survivalType: "modpack" }));
     expect(await screen.findByText("Modpack")).toBeInTheDocument();
+  });
+
+  it("deletes a project after confirmation", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mockedListProjects.mockResolvedValue([savedProject]);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Delete Technical Survival" }));
+
+    expect(confirm).toHaveBeenCalledWith("Delete Technical Survival and all of its planning data?");
+    expect(mockedDeleteProject).toHaveBeenCalledWith(savedProject.id);
+    expect(await screen.findByRole("heading", { name: "Start your first plan" })).toBeInTheDocument();
+    confirm.mockRestore();
   });
 });
