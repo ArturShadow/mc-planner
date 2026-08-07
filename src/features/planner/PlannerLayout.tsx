@@ -1,11 +1,15 @@
 import { useState } from "react";
 import type { ProjectModel } from "../../models/project.model";
+import { titleCaseDisplayName } from "../../utils/catalog-display";
 import { BasePlanningView } from "../base/BasePlanningView";
 import { ProcessView } from "../processes/ProcessView";
 import { CatalogView } from "../catalog/CatalogView";
+import { RecipesView } from "../recipes/RecipesView";
+import { NotificationCenter } from "../notifications/NotificationCenter";
 
-type PlannerTab = "base" | "processes" | "catalog";
+type PlannerTab = "base" | "processes" | "catalog" | "recipes";
 interface ProcessNavigationRequest { processId: number | null; nonce: number }
+interface RecipeNavigationRequest { recipeId: number; nonce: number }
 
 interface PlannerLayoutProps {
   project: ProjectModel;
@@ -17,20 +21,27 @@ const tabs: Array<{ id: PlannerTab; label: string; symbol: string }> = [
   { id: "base", label: "Base", symbol: "▦" },
   { id: "processes", label: "Processes", symbol: "⇄" },
   { id: "catalog", label: "Catalog", symbol: "⬡" },
+  { id: "recipes", label: "Recipes", symbol: "⌘" },
 ];
 
 export function PlannerLayout({ project, onCloseProject, onProjectBaseSizeChange }: PlannerLayoutProps) {
   const [activeTab, setActiveTab] = useState<PlannerTab>("base");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [processNavigation, setProcessNavigation] = useState<ProcessNavigationRequest | null>(null);
+  const [recipeNavigation, setRecipeNavigation] = useState<RecipeNavigationRequest | null>(null);
 
   function openProcess(processId: number | null): void {
     setProcessNavigation({ processId, nonce: Date.now() });
     setActiveTab("processes");
   }
 
+  function openRecipe(recipeId: number): void {
+    setRecipeNavigation({ recipeId, nonce: Date.now() });
+    setActiveTab("recipes");
+  }
+
   return (
-    <div className={`planner${isSidebarOpen ? "" : " planner--sidebar-collapsed"}`}>
+    <NotificationCenter projectId={project.id}><div className={`planner${isSidebarOpen ? "" : " planner--sidebar-collapsed"}`}>
       <aside className={`planner__sidebar${isSidebarOpen ? "" : " planner__sidebar--collapsed"}`}>
         <div className="planner__brand">
           <span className="planner__brand-mark" aria-hidden="true">◆</span>
@@ -40,7 +51,8 @@ export function PlannerLayout({ project, onCloseProject, onProjectBaseSizeChange
 
         {isSidebarOpen && <div className="planner__project">
           <span className="planner__project-label">Current project</span>
-          <strong>{project.name}</strong>
+          <strong>{titleCaseDisplayName(project.name)}</strong>
+          <span className="planner__project-type">{projectTypeLabel(project.survivalType)}</span>
           <small>{project.baseWidthChunks} × {project.baseHeightChunks} chunks</small>
         </div>}
 
@@ -72,8 +84,12 @@ export function PlannerLayout({ project, onCloseProject, onProjectBaseSizeChange
           <span className="planner__status">Local draft</span>
         </header>
 
-        {activeTab === "base" ? <BasePlanningView project={project} onProjectBaseSizeChange={onProjectBaseSizeChange} onOpenProcess={openProcess} /> : activeTab === "processes" ? <ProcessView project={project} navigationRequest={processNavigation} /> : <CatalogView project={project} />}
+        {activeTab === "base" ? <BasePlanningView project={project} onProjectBaseSizeChange={onProjectBaseSizeChange} onOpenProcess={openProcess} /> : activeTab === "processes" ? <ProcessView project={project} navigationRequest={processNavigation} /> : activeTab === "catalog" ? <CatalogView project={project} onOpenRecipe={openRecipe} /> : <RecipesView project={project} navigationRequest={recipeNavigation} />}
       </main>
-    </div>
+    </div></NotificationCenter>
   );
+}
+
+function projectTypeLabel(type: ProjectModel["survivalType"]): string {
+  return { vanilla: "Vanilla", technical_vanilla: "Technical Vanilla", modpack: "Modpack" }[type];
 }

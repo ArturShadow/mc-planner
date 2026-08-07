@@ -37,8 +37,8 @@ describe("BasePlanningView", () => {
     const onOpenProcess = vi.fn();
     vi.mocked(listBaseAssignments).mockResolvedValue([{ id: 1, projectId: 7, processId: 4, chunkX: 1, chunkY: 0, assignmentGroup: "group-1" }]);
     render(<BasePlanningView project={project} onOpenProcess={onOpenProcess} />);
-    await user.click(await screen.findByRole("button", { name: "Chunk 1, 0: Ore processing" }));
-    await user.click(screen.getByRole("menuitem", { name: "Open Ore processing" }));
+    await user.click(await screen.findByRole("button", { name: "Chunk 1, 0: Ore Processing" }));
+    await user.click(screen.getByRole("menuitem", { name: "Open Ore Processing" }));
     expect(onOpenProcess).toHaveBeenCalledWith(4);
   });
 
@@ -55,9 +55,9 @@ describe("BasePlanningView", () => {
     const user = userEvent.setup();
     render(<BasePlanningView project={project} />);
     await user.click(await screen.findByRole("button", { name: "Chunk 1, 0: Unassigned" }));
-    await user.click(screen.getByRole("menuitem", { name: /Ore processing/ }));
+    await user.click(screen.getByRole("menuitem", { name: /Ore Processing/ }));
     expect(assignProcessArea).toHaveBeenCalledWith(7, 4, [{ chunkX: 1, chunkY: 0 }]);
-    expect(screen.getByRole("button", { name: "Chunk 1, 0: Ore processing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chunk 1, 0: Ore Processing" })).toBeInTheDocument();
   });
 
   it("clears every chunk in the same process assignment", async () => {
@@ -67,7 +67,7 @@ describe("BasePlanningView", () => {
       { id: 2, projectId: 7, processId: 4, chunkX: 1, chunkY: 0, assignmentGroup: "group-1" },
     ]);
     render(<BasePlanningView project={project} />);
-    await user.click(await screen.findByRole("button", { name: "Chunk 1, 0: Ore processing" }));
+    await user.click(await screen.findByRole("button", { name: "Chunk 1, 0: Ore Processing" }));
     await user.click(screen.getByRole("menuitem", { name: "Clear assignment" }));
     expect(clearProcessAssignment).toHaveBeenCalledWith(7, 1, 0);
     expect(screen.getByRole("button", { name: "Chunk 0, 0: Unassigned" })).toBeInTheDocument();

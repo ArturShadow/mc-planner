@@ -1,4 +1,4 @@
-export type CatalogCategory = "block" | "cable" | "pipe" | "tool";
+export type CatalogCategory = string;
 export type CatalogSourceType = "vanilla" | "mod" | "manual";
 
 export interface CatalogItemModel {
@@ -11,6 +11,11 @@ export interface CatalogItemModel {
   minecraftVersion: string | null;
   sourceType: CatalogSourceType;
   sourceId: string | null;
+  craftingUses?: number | null;
+  totalDurability?: number | null;
+  durability?: number | null;
+  itemFamily?: string | null;
+  variantName?: string | null;
 }
 
 export interface CatalogImportEntry {

@@ -7,6 +7,8 @@ import type { ProjectModel } from "../../models/project.model";
 import { listProcesses } from "../processes/processes.repository";
 import { resizeProjectBase } from "../projects/projects.repository";
 import { assignProcessArea, clearProcessAssignment, listBaseAssignments } from "./base.repository";
+import { contrastColor } from "../../utils/contrast-color";
+import { titleCaseDisplayName } from "../../utils/catalog-display";
 
 interface BasePlanningViewProps {
   project: ProjectModel;
@@ -79,7 +81,7 @@ export function BasePlanningView({ project, onProjectBaseSizeChange, onOpenProce
       Array.from({ length: process.widthChunks }, (_, offsetX) => ({ chunkX: chunkX + offsetX, chunkY: chunkY + offsetY })),
     ).flat();
     if (targetChunks.some((chunk) => chunk.chunkX >= project.baseWidthChunks || chunk.chunkY >= project.baseHeightChunks)) {
-      setError(`${process.name} needs ${process.widthChunks} × ${process.heightChunks} chunks and does not fit there.`);
+      setError(`${titleCaseDisplayName(process.name)} needs ${process.widthChunks} × ${process.heightChunks} chunks and does not fit there.`);
       return;
     }
     const targetKeys = new Set(targetChunks.map((chunk) => `${chunk.chunkX}:${chunk.chunkY}`));
@@ -138,17 +140,17 @@ export function BasePlanningView({ project, onProjectBaseSizeChange, onOpenProce
           const assignment = assignmentsByChunk.get(`${x}:${y}`);
           const process = assignment?.processId ? processesById.get(assignment.processId) : undefined;
           const isContextOpen = contextChunk?.x === x && contextChunk.y === y;
-          return <div className="base-plan__chunk-wrap" key={`${x}:${y}`}><button type="button" className={`base-plan__chunk${process ? " base-plan__chunk--assigned" : ""}`} style={process ? { "--process-color": process.color } as CSSProperties : undefined} aria-label={`Chunk ${x}, ${y}${process ? `: ${process.name}` : ": Unassigned"}`} aria-expanded={isContextOpen} aria-haspopup="menu" onClick={(event) => openContextMenu(event, x, y)}>
+          return <div className="base-plan__chunk-wrap" key={`${x}:${y}`}><button type="button" className={`base-plan__chunk${process ? " base-plan__chunk--assigned" : ""}`} style={process ? { "--process-color": process.color } as CSSProperties : undefined} aria-label={`Chunk ${x}, ${y}${process ? `: ${titleCaseDisplayName(process.name)}` : ": Unassigned"}`} aria-expanded={isContextOpen} aria-haspopup="menu" onClick={(event) => openContextMenu(event, x, y)}>
             <span className="base-plan__chunk-coordinate">{x}, {y}</span>
-            {process ? <><strong>{process.letter}</strong><span>{process.name}</span></> : <span className="base-plan__chunk-empty">Unassigned</span>}
+            {process ? <><strong>{process.letter}</strong><span>{titleCaseDisplayName(process.name)}</span></> : <span className="base-plan__chunk-empty">Unassigned</span>}
           </button></div>;
         }))}
       </div>
     </div>
     {contextChunk && createPortal(<div className={`base-plan__context-menu${contextChunk.cursorY > 320 ? " base-plan__context-menu--above" : ""}`} role="menu" aria-label={`Chunk ${contextChunk.x}, ${contextChunk.y} actions`} style={{ left: Math.max(8, Math.min(contextChunk.cursorX, window.innerWidth - 230)), top: contextChunk.cursorY > 320 ? contextChunk.cursorY - 6 : contextChunk.cursorY + 6 }} onKeyDown={(event) => { if (event.key === "Escape") setContextChunk(null); }}>
-      {contextProcess && <button role="menuitem" type="button" onClick={() => onOpenProcess?.(contextProcess.id)}>Open {contextProcess.name}</button>}
+      {contextProcess && <button role="menuitem" type="button" onClick={() => onOpenProcess?.(contextProcess.id)}>Open {titleCaseDisplayName(contextProcess.name)}</button>}
       <span className="base-plan__context-label">Assign process</span>
-      {processes.map((candidate) => <button role="menuitem" type="button" key={candidate.id} disabled={isAssigning} onClick={() => void assignProcess(candidate, contextChunk.x, contextChunk.y)}><span className="base-plan__context-swatch" style={{ backgroundColor: candidate.color }}>{candidate.letter}</span>{candidate.name}</button>)}
+      {processes.map((candidate) => <button role="menuitem" type="button" key={candidate.id} disabled={isAssigning} onClick={() => void assignProcess(candidate, contextChunk.x, contextChunk.y)}><span className="base-plan__context-swatch" style={{ backgroundColor: candidate.color, color: contrastColor(candidate.color) }}>{candidate.letter}</span>{titleCaseDisplayName(candidate.name)}</button>)}
       <button role="menuitem" type="button" onClick={() => onOpenProcess?.(null)}>＋ Create new process</button>
       {contextAssignment && <button className="base-plan__context-danger" role="menuitem" type="button" disabled={isAssigning} onClick={() => void removeAssignment(contextChunk.x, contextChunk.y)}>Clear assignment</button>}
     </div>, document.body)}
