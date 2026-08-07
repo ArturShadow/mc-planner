@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-08-06
+
 ### Fixed
 
 - Creating a catalog entry with an identifier already stored outside the current project no longer exposes a SQLite unique-constraint error.
