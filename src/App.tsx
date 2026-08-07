@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { PlannerLayout } from "./features/planner/PlannerLayout";
 import { ProjectsView } from "./features/projects/ProjectsView";
-import { createProject, listProjects } from "./features/projects/projects.repository";
+import { createProject, deleteProject, listProjects, updateProject } from "./features/projects/projects.repository";
+import type { CreateProjectInput, UpdateProjectInput } from "./features/projects/projects.repository";
 import type { ProjectModel } from "./models/project.model";
 import "./App.css";
 
@@ -33,10 +34,20 @@ function App() {
     setView("planner");
   }
 
-  async function addProject(name: string): Promise<void> {
-    const project = await createProject(name);
+  async function addProject(input: CreateProjectInput): Promise<void> {
+    const project = await createProject(input);
     setProjects((current) => [project, ...current]);
     openProject(project.id);
+  }
+
+  async function editProject(projectId: number, input: UpdateProjectInput): Promise<void> {
+    const project = await updateProject(projectId, input);
+    setProjects((current) => current.map((item) => item.id === projectId ? project : item));
+  }
+
+  async function removeProject(projectId: number): Promise<void> {
+    await deleteProject(projectId);
+    setProjects((current) => current.filter((project) => project.id !== projectId));
   }
 
   function closeProject(): void {
@@ -54,7 +65,7 @@ function App() {
   const activeProject = projects.find((project) => project.id === activeProjectId);
 
   return view === "projects" || !activeProject ? (
-    <ProjectsView projects={projects} isLoading={isLoading} error={error} onCreateProject={addProject} onOpenProject={openProject} onRetry={() => void loadProjects()} />
+    <ProjectsView projects={projects} isLoading={isLoading} error={error} onCreateProject={addProject} onUpdateProject={editProject} onDeleteProject={removeProject} onOpenProject={openProject} onRetry={() => void loadProjects()} />
   ) : (
     <PlannerLayout project={activeProject} onCloseProject={closeProject} onProjectBaseSizeChange={updateProjectBaseSize} />
   );
